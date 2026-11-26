@@ -4130,7 +4130,7 @@ def main():
     parser.add_argument("--csv", action="store_true", help="导出精选 CSV 到默认路径")
     parser.add_argument("--output-json", help="JSON 输出路径")
     parser.add_argument("--json", action="store_true", help="同时将结构化结果打印到 stdout")
-    parser.add_argument("--include-reject", action="store_true", help="导出 CSV，包含未纳入 model2_include 的标的")
+    parser.add_argument("--include-reject", action="store_true", help="CSV 包含全部已处理标的，单独使用时导出到默认路径")
     parser.add_argument("--no-cache", action="store_true", help="跳过缓存，重新拉取行情")
     parser.add_argument("--refresh", action="store_true", help="强制刷新候选标的近期日线后重新计算")
     parser.add_argument("--with-llm", action="store_true", help="兼容参数：LLM 文字解读已暂停，传入也跳过")

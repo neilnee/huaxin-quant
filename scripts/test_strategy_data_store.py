@@ -12,6 +12,7 @@ from scripts.data.strategy_data_store import (
     load_document,
     load_latest_pool_tracking_before,
     load_pool_tracking_rows,
+    load_quant_subset,
     load_vcp_selection_events,
     replace_lifecycle_rows,
     save_bloom,
@@ -20,6 +21,7 @@ from scripts.data.strategy_data_store import (
     save_quant,
     save_signal_plan,
 )
+from scripts.plan_realization import quant_rows_by_code
 from scripts.strategy_publish import ordered_bloom_state
 
 
@@ -31,6 +33,28 @@ class StrategyDataStoreTests(unittest.TestCase):
     def tearDown(self):
         self.conn.close()
         self.temp.cleanup()
+
+    def test_quant_subset_matches_current_document_and_meta_version(self):
+        date = "2026-08-12"
+        for meta_version, leading_payload in (("q1", ""), ("q2", "长" * 17000), (None, "")):
+            with self.subTest(meta_version=meta_version):
+                meta = {"run_date": date}
+                if meta_version is not None:
+                    meta["strategy_version"] = meta_version
+                save_quant(self.conn, {
+                    "llm": {"review": leading_payload},
+                    "meta": meta,
+                    "summary": {"strategy_version": "summary-only"},
+                    "results": [{"code": "1", "name": meta_version or "A"}, {"code": "000002", "name": "B"}],
+                })
+                document = load_document(self.conn, "quant", date)
+                expected = quant_rows_by_code(document)
+                version, rows = load_quant_subset(self.conn, date, {"000001", "000003"})
+                self.assertEqual(version, document["meta"].get("strategy_version", ""))
+                self.assertEqual(rows, {"000001": expected["000001"]})
+
+        self.assertEqual(load_quant_subset(self.conn, date, set()), ("", {}))
+        self.assertEqual(load_quant_subset(self.conn, "2026-08-11", {"000001"}), ("", {}))
 
     def test_quant_round_trip_and_idempotency(self):
         payload = {
@@ -257,6 +281,23 @@ class StrategyDataStoreTests(unittest.TestCase):
             [row["selection_date"] for row in valid_events],
             ["2026-08-11", "2026-08-12"],
         )
+
+    def test_vcp_selection_preserves_bloom_order_with_date_filters(self):
+        dates = ["2026-08-10", "2026-08-11", "2026-08-12"]
+        for date in dates:
+            save_bloom(
+                self.conn, {"summary": {"date": date}},
+                [
+                    {"code": code, "bloom_status": "FORMING", "first_seen": dates[0]}
+                    for code in ("000002", "000001")
+                ],
+            )
+        events = load_vcp_selection_events(self.conn, dates[1], set(dates[1:]))
+        self.assertEqual(
+            [(event["selection_date"], event["code"]) for event in events],
+            [(dates[1], "000002"), (dates[1], "000001")],
+        )
+        self.assertEqual(load_vcp_selection_events(self.conn, dates[0], set(dates[1:])), [])
 
 
 if __name__ == "__main__":

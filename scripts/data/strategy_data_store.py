@@ -261,13 +261,32 @@ def require_quant_document(conn: sqlite3.Connection, trade_date: str) -> dict:
     return payload
 
 
+def _quant_document_version(conn: sqlite3.Connection, rowid: int) -> str:
+    # Quant metadata usually precedes the large results array in the stored JSON.
+    decoder = json.JSONDecoder()
+    with conn.blobopen("strategy_documents", "payload_json", rowid, readonly=True) as blob:
+        prefix = blob.read(16 * 1024).decode("utf-8", errors="ignore")
+        try:
+            offset = 1
+            while offset < len(prefix):
+                key, offset = decoder.raw_decode(prefix, offset)
+                value, offset = decoder.raw_decode(prefix, offset + 1)
+                if key == "meta":
+                    return value.get("strategy_version", "")
+                offset += 1
+        except ValueError:
+            pass
+        blob.seek(0)
+        return json.loads(blob.read()).get("meta", {}).get("strategy_version", "")
+
+
 def load_quant_subset(
     conn: sqlite3.Connection, trade_date: str, codes: set[str],
 ) -> tuple[str, dict[str, dict]]:
     if not codes:
         return "", {}
     document = conn.execute(
-        """SELECT d.document_id, d.strategy_version
+        """SELECT d.document_id, d.rowid
              FROM current_documents c
              JOIN strategy_documents d ON d.document_id=c.document_id
             WHERE c.module='quant' AND c.trade_date=?""",
@@ -275,7 +294,7 @@ def load_quant_subset(
     ).fetchone()
     if document is None:
         return "", {}
-    document_id, version = document
+    document_id, rowid = document
     ordered_codes = sorted(codes)
     result = {}
     for offset in range(0, len(ordered_codes), 500):
@@ -287,7 +306,7 @@ def load_quant_subset(
             (document_id, *batch),
         )
         result.update((code, json.loads(payload)) for code, payload in rows)
-    return version or "", result
+    return _quant_document_version(conn, rowid), result
 
 
 def document_dates(conn: sqlite3.Connection, module: str) -> list[str]:

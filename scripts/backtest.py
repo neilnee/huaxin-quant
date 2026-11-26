@@ -11,7 +11,6 @@ import re
 import sqlite3
 import statistics
 import sys
-from contextlib import closing, nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -22,11 +21,12 @@ from scripts.strategy_config import load_strategy_config
 from scripts.dashboard_index import update_dashboard_module
 from scripts.capital_observer import CONFIG as CAPITAL_CONFIG, classify_stock_capital
 from scripts.data.capital_data_store import DB_PATH as CAPITAL_DB
-from scripts.plan_realization import plan_hit_grade, quant_rows_by_code, realized_plan_event, structure_anchor
+from scripts.plan_realization import plan_hit_grade, realized_plan_event, structure_anchor
 from scripts.data.strategy_data_store import (
     connect as connect_strategy_db,
     load_buy_point_events,
     load_document as load_strategy_document,
+    load_quant_subset,
     load_vcp_selection_events,
     buy_event_id,
     lifecycle_latest,
@@ -102,13 +102,6 @@ def safe_float(value) -> float | None:
         return None
 
 
-def quant_rows(date_value: str, *, strategy_conn: sqlite3.Connection | None = None) -> tuple[dict, dict[str, dict]]:
-    connection = closing(connect_strategy_db()) if strategy_conn is None else nullcontext(strategy_conn)
-    with connection as conn:
-        payload = load_strategy_document(conn, "quant", iso_date(date_value)) or {}
-    return payload, quant_rows_by_code(payload)
-
-
 def discover_events(report_date_yy: str, calendar: list[str], *, strategy_conn: sqlite3.Connection) -> list[dict]:
     """Return first realized next-session entry for each structure/family/action."""
     report_date = iso_date(report_date_yy)
@@ -120,12 +113,13 @@ def discover_events(report_date_yy: str, calendar: list[str], *, strategy_conn: 
         plan_payload = load_strategy_document(strategy_conn, "signal_plan", plan_date)
         if plan_payload is None:
             continue
-        _, source_rows = quant_rows(date_yy(plan_date), strategy_conn=strategy_conn)
-        entry_payload, entry_rows = quant_rows(date_yy(entry_date), strategy_conn=strategy_conn)
+        plans = plan_payload.get("plans", [])
+        codes = {str(plan.get("code") or "").zfill(6) for plan in plans} - {"000000"}
+        strategy_version, entry_rows = load_quant_subset(strategy_conn, entry_date, codes)
         if not entry_rows:
             continue
-        strategy_version = entry_payload.get("meta", {}).get("strategy_version", "")
-        for plan in plan_payload.get("plans", []):
+        _, source_rows = load_quant_subset(strategy_conn, plan_date, set(entry_rows))
+        for plan in plans:
             code = str(plan.get("code") or "").zfill(6)
             actual = entry_rows.get(code)
             if actual is None:
@@ -166,7 +160,7 @@ def load_bars(conn: sqlite3.Connection, codes: list[str], start_date: str, end_d
              WHERE code IN ({placeholders}) AND trade_date BETWEEN ? AND ?
              ORDER BY code,trade_date""",
         [*codes, start_date, end_date],
-    ).fetchall()
+    )
     result: dict[str, dict[str, float]] = {}
     for code, trade_date, close in rows:
         result.setdefault(code, {})[trade_date] = float(close)

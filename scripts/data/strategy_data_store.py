@@ -261,6 +261,35 @@ def require_quant_document(conn: sqlite3.Connection, trade_date: str) -> dict:
     return payload
 
 
+def load_quant_subset(
+    conn: sqlite3.Connection, trade_date: str, codes: set[str],
+) -> tuple[str, dict[str, dict]]:
+    if not codes:
+        return "", {}
+    document = conn.execute(
+        """SELECT d.document_id, d.strategy_version
+             FROM current_documents c
+             JOIN strategy_documents d ON d.document_id=c.document_id
+            WHERE c.module='quant' AND c.trade_date=?""",
+        (trade_date,),
+    ).fetchone()
+    if document is None:
+        return "", {}
+    document_id, version = document
+    ordered_codes = sorted(codes)
+    result = {}
+    for offset in range(0, len(ordered_codes), 500):
+        batch = ordered_codes[offset:offset + 500]
+        placeholders = ",".join("?" for _ in batch)
+        rows = conn.execute(
+            f"""SELECT code, payload_json FROM vcp_structure_snapshots
+                 WHERE document_id=? AND code IN ({placeholders})""",
+            (document_id, *batch),
+        )
+        result.update((code, json.loads(payload)) for code, payload in rows)
+    return version or "", result
+
+
 def document_dates(conn: sqlite3.Connection, module: str) -> list[str]:
     return [row[0] for row in conn.execute(
         "SELECT trade_date FROM current_documents WHERE module=? ORDER BY trade_date", (module,)
@@ -494,29 +523,33 @@ def load_vcp_selection_events(
 ) -> list[dict]:
     """Return the first VCP-list appearance for each stock and structure round."""
     placeholders = ",".join("?" for _ in active_statuses)
-    date_condition = "AND b.trade_date<=?" if through_date else ""
-    args = [*active_statuses]
-    if through_date:
-        args.append(through_date)
-    rows = conn.execute(
+    dates = conn.execute(
+        """SELECT trade_date,document_id FROM current_documents
+            WHERE module='bloom' AND trade_date<=COALESCE(?,trade_date)
+            ORDER BY trade_date""",
+        (through_date,),
+    )
+    statement = (
         f"""SELECT b.trade_date,b.code,b.payload_json,
                    q.structure_anchor,q.structure_stage,q.structure_score,
                    q.structure_risk_score,q.strategy_version,q.payload_json
               FROM bloom_daily_snapshots b
-              JOIN current_documents bc ON bc.document_id=b.document_id AND bc.module='bloom'
               LEFT JOIN current_documents qc
                 ON qc.module='quant' AND qc.trade_date=b.trade_date
               LEFT JOIN vcp_structure_snapshots q
                 ON q.document_id=qc.document_id AND q.code=b.code
-             WHERE b.bloom_status IN ({placeholders}) {date_condition}
-             ORDER BY b.trade_date,b.ordinal,b.code""",
-        args,
-    ).fetchall()
+             WHERE b.document_id=? AND b.bloom_status IN ({placeholders})
+             ORDER BY b.trade_date,b.ordinal,b.code"""
+    )
+    rows = (
+        row
+        for trade_date, document_id in dates
+        if valid_trade_dates is None or trade_date in valid_trade_dates
+        for row in conn.execute(statement, (document_id, *active_statuses))
+    )
     seen: set[tuple[str, str]] = set()
     events = []
     for row in rows:
-        if valid_trade_dates is not None and row[0] not in valid_trade_dates:
-            continue
         bloom = json.loads(row[2])
         quant = json.loads(row[8]) if row[8] else {}
         first_seen = str(bloom.get("first_seen") or row[0])

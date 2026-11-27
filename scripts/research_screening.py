@@ -27,6 +27,7 @@ SECTOR_RANK_LIMIT = 0.25
 SECTOR_MA20_MIN = 50
 SECTOR_MAX_PER_INDUSTRY = 2
 SECTOR_MAX_TOTAL = 6
+MAINLINE_MAX_TOTAL = 6
 BUY_SIGNALS = {'PULLBACK_BUY', 'BREAKOUT_BUY', 'RETEST_BUY'}
 BLOCKED_BLOOM = {'RISK_BLOCKED', 'DATA_ISSUE', 'INVALID', 'EXIT'}
 DECISIONS = {'重点研究', '条件观察', '突破/强势后跟踪', '待核'}
@@ -219,7 +220,7 @@ def select_sector_supplement(sector_history, pool, strengths, quant, existing, e
 
 def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_date,
                        followups=None, deferred_codes=(), extra_codes=(), held_codes=(),
-                       risk_rules=None, provenance=None, sector_history=None):
+                       risk_rules=None, provenance=None, sector_history=None, mainline=None):
     pool, held = set(pool_codes), set(held_codes)
     followups, risk_rules = followups or {}, risk_rules or {}
     deferred, extra = set(deferred_codes), set(extra_codes)
@@ -263,7 +264,28 @@ def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_d
         sector_history or {'trade_dates': [], 'reason': '未提供板块历史'},
         pool, strengths, quant, original, excluded, order)
     sources['板块延续补充'] = sector
-    selected = original | sector
+    existing = original | sector
+    mainline_audit = dict(mainline or {'status': 'UNAVAILABLE', 'reason': '未提供当日主线'})
+    members = {
+        code for block in mainline_audit.get('blocks', [])
+        for code in block['codes'] if code in pool
+    }
+    mainline_exclusions = {}
+    for code in sorted(members):
+        q = quant.get(code) or {}
+        reason = excluded(code)
+        if reason is None and not prebreak(q):
+            reason = '缺当前有效突破前VCP'
+        if reason is None and number(q.get('structure_score')) is None:
+            reason = '缺有效结构分'
+        if reason:
+            mainline_exclusions[code] = reason
+    mainline_order = sorted(members - existing - mainline_exclusions.keys(), key=order)[:MAINLINE_MAX_TOTAL]
+    mainline_codes = set(mainline_order)
+    mainline_audit.update(pool_codes=sorted(members), exclusions=mainline_exclusions,
+                         overlap_codes=sorted(members & existing), added_codes=mainline_order)
+    sources['当日主线补充'] = mainline_codes
+    selected = existing | mainline_codes
     universe = selected | supplements
     sector_order = [code for industry in sector_audit['industries'] for code in industry['added_codes']]
 
@@ -274,7 +296,7 @@ def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_d
                     ('暂缓复核', deferred), ('明确补充', extra)] if code in codes]
         groups = [name for name, codes in [('quantitative', quantitative),
                   ('component_supplement', component), ('rps', rps_codes),
-                  ('sector_supplement', sector)] if code in codes]
+                  ('sector_supplement', sector), ('mainline_supplement', mainline_codes)] if code in codes]
         row = _fact_row(code, quant.get(code) or {}, bloom.get(code) or {}, plans.get(code) or [],
                         origins, groups, excluded(code), held, risk_rules)
         row['selected_for_chart'] = code in selected
@@ -282,23 +304,26 @@ def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_d
         row['prior_followup'] = followups.get(code)
         records.append(row)
     chart_codes = [r['code'] for r in records
-                   if r['code'] in original and r['route'] != 'HOLDING_REVIEW'] + sector_order
+                   if r['code'] in original and r['route'] != 'HOLDING_REVIEW'] + sector_order + mainline_order
     return {
         'version': VERSION, 'analysis_date': analysis_date,
         'purpose': '量化预筛的看图对象，不是研究重点、买点或交易授权',
         'provenance': provenance or {},
         'groups': {'quantitative': sorted(quantitative), 'component_supplement': sorted(component),
-                   'rps': sorted(rps_codes), 'sector_supplement': sorted(sector)},
+                   'rps': sorted(rps_codes), 'sector_supplement': sorted(sector),
+                   'mainline_supplement': mainline_order},
         'source_codes': {k: sorted(v) for k, v in sources.items()},
         'source_exclusions': {name: {c: excluded(c) for c in sorted(codes) if excluded(c)}
                               for name, codes in raw.items()},
         'counts': {'pool': len(pool), 'quantitative': len(quantitative), 'rps': len(rps_codes),
                    'quantitative_rps_overlap': len(quantitative & rps_codes),
                    'component_supplement': len(component), 'sector_supplement': len(sector),
+                   'mainline_supplement': len(mainline_codes),
                    'selected': len(selected),
                    'chart_review': len(chart_codes), 'maintenance': len(universe - selected),
                    'universe': len(universe)},
-        'rps': rps, 'sector_supplement': sector_audit, 'pool_missing_quant': sorted(pool - set(quant)),
+        'rps': rps, 'sector_supplement': sector_audit, 'mainline_supplement': mainline_audit,
+        'pool_missing_quant': sorted(pool - set(quant)),
         'chart_review_codes': chart_codes,
         'holding_review_codes': sorted(selected & held),
         'maintenance_codes': sorted(universe - selected, key=order),
@@ -437,6 +462,29 @@ def load_sector_history(root, date):
     return result
 
 
+def load_mainline(root, date, context_path):
+    try:
+        context = json.loads(context_path.read_text())
+        if context.get('meta', {}).get('run_date') != date:
+            return {'status': 'UNAVAILABLE', 'reason': '市场包日期不一致'}
+        mainline = context.get('daily_mainline') or {}
+        if mainline.get('status') != 'clear' or mainline.get('selection_basis') != 'event_mainline':
+            return {'status': 'UNCONFIRMED', 'reason': '当日主线未确认'}
+        market_db = root / 'cache/market_data/market_data.sqlite'
+        blocks, gaps = [], []
+        with closing(sqlite3.connect(market_db.resolve().as_uri() + '?mode=ro', uri=True)) as conn:
+            for item in mainline['strong_blocks']:
+                kind, name = item['block_type'], item['block_name']
+                codes = [row[0] for row in conn.execute(
+                    """SELECT code FROM block_members WHERE snapshot_date=?
+                       AND block_kind=? AND block_name=? ORDER BY code""", (date, kind, name))]
+                (blocks if codes else gaps).append({'kind': kind, 'name': name, 'codes': codes})
+        return {'status': 'READY' if blocks else 'UNAVAILABLE', 'name': mainline.get('name'),
+                'blocks': blocks, 'membership_gaps': gaps, 'reason': None if blocks else '缺同日主线成分'}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, sqlite3.Error) as exc:
+        return {'status': 'UNAVAILABLE', 'reason': f'当日主线读取失败: {exc}'}
+
+
 def load_inputs(root, date, followups_path=None, deferred_codes=None, extra_codes=()):
     suffix = date.replace('-', '')[2:]
     pool_path = root / f'pool/pool_{suffix}.csv'
@@ -446,6 +494,9 @@ def load_inputs(root, date, followups_path=None, deferred_codes=None, extra_code
         raise FileNotFoundError(f'指定的跟踪输入不存在: {followups_path}')
     followups_path = followups_path or root / 'daily_research/current_research_followups.json'
     files = [pool_path, strength_path, risk_path]
+    mainline_path = root / f'market/data/market_context_{suffix}.json'
+    if mainline_path.is_file():
+        files.append(mainline_path)
     followups_data = {}
     if followups_path.is_file():
         files.append(followups_path)
@@ -497,14 +548,16 @@ def load_inputs(root, date, followups_path=None, deferred_codes=None, extra_code
         for code, payload in conn.execute('select code,payload_json from signal_plans where document_id=?', (ids['signal_plan'],)):
             plans[code].append(json.loads(payload))
     sector_history = load_sector_history(root, date)
+    mainline = load_mainline(root, date, mainline_path)
     return {
         'pool_codes': pool, 'strengths': {r['code']: r for r in strength_rows},
         'quant': values['quant'], 'bloom': values['bloom'], 'plans': dict(plans),
         'analysis_date': date, 'followups': followups, 'deferred_codes': deferred,
         'extra_codes': extra_codes, 'held_codes': held, 'risk_rules': risk,
-        'sector_history': sector_history,
+        'sector_history': sector_history, 'mainline': mainline,
         'provenance': {'documents': documents, 'followups_updated_on': followups_data.get('updated_on'),
                        'sector_history_sha256': fingerprint(sector_history),
+                       'mainline_sha256': fingerprint(mainline),
                        'input_hashes': {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}},
     }
 

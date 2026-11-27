@@ -59,6 +59,23 @@ def add_sector(window, name, *, ranks=(0.8, 0.6, 0.08), breadth=(40, 40, 70)):
 
 
 class ResearchScreeningTests(unittest.TestCase):
+    def test_mainline_supplement_appends_only_new_eligible_pool_codes(self):
+        codes = [f'{i:06d}' for i in range(1, 12)]
+        records = {code: quant(code, 61 - i) for i, code in enumerate(codes)}
+        records[codes[0]] = quant(codes[0], 70)
+        result = selection(
+            records, pool_codes=codes[:-1], held_codes={codes[1]},
+            mainline={'status': 'READY', 'blocks': [
+                {'codes': codes[:7]}, {'codes': codes[4:]},
+            ]},
+        )
+        audit = result['mainline_supplement']
+        self.assertEqual(audit['overlap_codes'], codes[:1])
+        self.assertIn(codes[1], audit['exclusions'])
+        self.assertNotIn(codes[-1], audit['pool_codes'])
+        self.assertEqual(audit['added_codes'], codes[2:8])
+        self.assertEqual(result['chart_review_codes'], codes[:1] + codes[2:8])
+
     def test_score_threshold_keeps_all_without_requiring_bonuses(self):
         result = selection({'000001': quant('000001', 65),
                             '000002': quant('000002', 64.99),

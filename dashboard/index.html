@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#10151f">
   <title>Huaxin Quant 数据分析面板</title><link rel="icon" href="favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="state.css"><link rel="stylesheet" href="state-rules.css"><link rel="stylesheet" href="index-trend.css"><link rel="stylesheet" href="sector-detail.css"><link rel="stylesheet" href="vcp.css"><link rel="stylesheet" href="vcp-contractions.css"><link rel="stylesheet" href="backtest.css"><link rel="stylesheet" href="backtest-window.css"><link rel="stylesheet" href="backtest-lifecycle.css"><link rel="stylesheet" href="capital.css"><link rel="stylesheet" href="capital-states.css"><link rel="stylesheet" href="layout-overrides.css">
+  <link rel="stylesheet" href="capital-etf.css">
 </head>
 <body>
   <main class="shell">
@@ -12,6 +13,10 @@
     <section id="module-placeholder" class="panel placeholder hidden"></section>
     <div id="capital-content" class="hidden">
       <section class="panel vcp-header capital-header"><div><p class="section-label">申万二级 · 独立资金旁路</p><h2>资金观测</h2><p id="capital-meta" class="data-status">—</p></div><div id="capital-summary" class="vcp-summary"></div></section>
+      <section class="panel etf-panel" aria-labelledby="capital-etf-title">
+        <div class="section-heading"><h2 id="capital-etf-title">宽基 ETF 申赎</h2><p id="capital-etf-date"></p></div>
+        <div id="capital-etf"></div>
+      </section>
       <section class="panel"><div class="section-heading"><div><p class="section-label">TURNOVER FLOW → MAIN CAPITAL</p><h2>二级行业资金候选</h2></div><p id="capital-note">最多8个；点击行业查看成交额前5只核心个股</p></div><div class="capital-layout"><div class="table-scroll"><table id="capital-sector-table"></table></div><aside id="capital-sector-detail" class="capital-detail"></aside></div></section>
       <section class="panel capital-threshold-panel"><div class="section-heading"><div><p class="section-label">RULES &amp; THRESHOLDS</p><h2>关键指标与状态阈值</h2></div><p>以下标准由当日业务数据包发布，与实际运行配置一致</p></div><div id="capital-thresholds"></div></section>
       <section class="panel capital-guide"><div class="section-heading"><div><p class="section-label">READING GUIDE</p><h2>资金口径</h2></div><p>资金状态与价格强弱保持独立</p></div><div class="capital-guide-grid"><article><h3>成交额流入</h3><p>通达信全量行情计算二级行业成交额占全A比例，观察近3日提升、持续性、放量股票占比和集中度；它不等于净流入。</p></article><article><h3>主力资金</h3><p>只对映射为 high/usable 的候选调用妙想；板块层不汇总融资数据，也不因成交活跃直接推断主力资金流入。</p></article><article><h3>个股验证</h3><p>每个确认行业取成交额前5只，一次查询个股主力资金与融资资金；三种状态分别呈现，不强制合成。</p></article></div></section>
@@ -64,6 +69,6 @@
       </section>
     </div>
   </main>
-  <script src="data/index.js"></script><script src="data/valuation/catalog.js"></script><script src="data/valuation_progress.js"></script><script src="app.js"></script>
+  <script src="data/index.js"></script><script src="data/valuation/catalog.js"></script><script src="data/valuation_progress.js"></script><script src="capital-etf.js"></script><script src="app.js"></script>
 </body>
 </html>

@@ -43,7 +43,7 @@ python3 scripts/daily.py --force-refresh &        # 将强制刷新参数传给 
 | bloom | 生命周期落库及候选收口，暂不发布页面 |
 | signal_plan | 次日计划计算、落库及文件发布 |
 | signal_fundamentals | 信号财务补查，失败为非阻断降级 |
-| capital_observer | 当日完整资金观测，显式启用 `--fetch` |
+| capital_observer | 当日完整资金观测，显式启用 `--fetch`。宽基 ETF 随档案发布，次日确认的份额回写原交易日 |
 | dashboard | 市场发布 → 回测 → VCP 页面 → 信号股资金补查及信号页面 |
 | ai_daily_report | 汇总四类页面包，生成确定性研读 JSON |
 | verify | 同日产物、索引、市场 LLM、资金补取及候选收口核验 |

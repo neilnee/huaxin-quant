@@ -10,6 +10,7 @@ import os
 import re
 import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 from statistics import median
 
@@ -18,12 +19,14 @@ import pandas as pd
 sys.path.insert(0, str(Path(os.path.abspath(__file__)).parents[1]))
 
 from scripts.data.capital_data_service import CapitalDataService
+from scripts.data import capital_etf
 from scripts.data.capital_data_sources import MiaoxiangCapitalSource, RequestBudget
 from scripts.data.capital_data_store import DB_PATH as CAPITAL_DB_PATH, connect_capital_db
 from scripts.data.market_data_store import DB_PATH as MARKET_DB_PATH
 from scripts.shared import PROJECT_ROOT, expected_trade_date, normalize_date_arg
 from scripts.strategy_config import load_strategy_config
 from scripts.dashboard_index import update_dashboard_module
+from scripts.io_utils import atomic_write_text
 
 
 ROOT = Path(PROJECT_ROOT)
@@ -515,7 +518,7 @@ def write_outputs(context: dict) -> dict:
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     json_path = OUTPUT_DIR / f"capital_observer_{stamp}.json"
     md_path = OUTPUT_DIR / f"capital_observer_{stamp}.md"
-    json_path.write_text(json.dumps(context, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(json_path, json.dumps(context, ensure_ascii=False, indent=2))
     lines = [
         f"# 资金观测｜{context['meta']['trade_date']}", "",
         f"- 二级行业：{context['summary']['industry_count']}",
@@ -529,7 +532,7 @@ def write_outputs(context: dict) -> dict:
             f"| {sector['rank']} | {sector['sw_name']} | {sector['turnover_state']} | "
             f"{sector['share_lift_3d'] * 100:.1f}% | {sector['breadth'] * 100:.1f}% | {sector['main_order']['state']} |"
         )
-    md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    atomic_write_text(md_path, "\n".join(lines) + "\n")
     publish_context(context)
     return {"json": str(json_path), "markdown": str(md_path)}
 
@@ -539,11 +542,11 @@ def publish_context(context: dict) -> Path:
     month_dir = DASHBOARD_DATA_DIR / f"20{stamp[:4]}"
     month_dir.mkdir(parents=True, exist_ok=True)
     path = month_dir / f"capital_context_{stamp}.js"
-    path.write_text(
+    atomic_write_text(
+        path,
         "window.QUANT_DASHBOARD_CAPITAL_CONTEXTS = window.QUANT_DASHBOARD_CAPITAL_CONTEXTS || {};\n"
         f"window.QUANT_DASHBOARD_CAPITAL_CONTEXTS[{json.dumps(stamp)}] = "
         + json.dumps(context, ensure_ascii=False) + ";\n",
-        encoding="utf-8",
     )
     _write_dashboard_index()
     return path
@@ -557,6 +560,30 @@ def publish_archives() -> list[str]:
     return outputs
 
 
+def update_etf(target: str, *, fetch: bool, backfill: bool = False, anchors: bool = False) -> dict:
+    dates = capital_etf.trade_dates(target)
+    with closing(capital_etf.connect(CAPITAL_DB_PATH)) as conn:
+        errors = []
+        if fetch and dates:
+            errors = capital_etf.refresh(conn, dates if backfill else dates[-3:], anchors=anchors)
+        capital_etf.track_data_gaps(conn, dates[-3:] if fetch else [])
+        quality = capital_etf.data_quality(conn, dates[-1]) if dates else {"overdue": []}
+        if dates and (fetch or backfill):
+            for day in dates if backfill or anchors else dates[-3:]:
+                archive = OUTPUT_DIR / f"capital_observer_{_stamp(day)}.json"
+                if archive.exists():
+                    archived = json.loads(archive.read_text(encoding="utf-8"))
+                    archived["etf"] = capital_etf.context(conn, capital_etf.trade_dates(day))
+                    if day == dates[-1]:
+                        archived["etf"]["errors"] = errors
+                        archived["etf"]["data_quality"] = quality
+                    write_outputs(archived)
+        result = capital_etf.context(conn, dates)
+        result["errors"] = errors
+        result["data_quality"] = quality
+        return result
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description="独立资金观测业务层")
     sub = root.add_subparsers(dest="command", required=True)
@@ -566,6 +593,15 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--max-mx-requests", type=int)
     run.add_argument("--dry-run", action="store_true")
     sub.add_parser("publish-dashboard", help="从本地归档重建面板数据包")
+    etf = sub.add_parser("etf-refresh", help="定向补取并发布宽基ETF申赎")
+    etf.add_argument("--date", required=True)
+    etf.add_argument("--backfill", action="store_true")
+    etf.add_argument("--anchors", action="store_true")
+    etf.add_argument("--cached", action="store_true", help="从缓存重发，搭配 --backfill")
+    etf.add_argument("--history-days", type=int, choices=range(21, 121), metavar="21–120",
+                     help="额外回补最近若干交易日的总份额曲线")
+    etf.add_argument("--weekly-from", metavar="YYYY-MM-DD", help="回补历史每周最后一个交易日的份额")
+    etf.add_argument("--nav-history", action="store_true", help="回补历史正式单位净值")
     return root
 
 
@@ -576,6 +612,26 @@ def main() -> int:
             print(json.dumps({"outputs": publish_archives()}, ensure_ascii=False, indent=2))
             return 0
         target = normalize_date_arg(args.date) if args.date else expected_trade_date()
+        if args.command == "etf-refresh":
+            history_errors = []
+            if args.weekly_from:
+                dates = capital_etf.trade_dates(target, 85)
+                start = normalize_date_arg(args.weekly_from)
+                if dates and start < dates[0]:
+                    with closing(capital_etf.connect(CAPITAL_DB_PATH)) as conn:
+                        history_errors.extend(capital_etf.refresh_weekly(conn, start, dates[0]))
+            if args.history_days:
+                with closing(capital_etf.connect(CAPITAL_DB_PATH)) as conn:
+                    history_errors.extend(capital_etf.refresh(
+                        conn, capital_etf.trade_dates(target, args.history_days), shares_only=True
+                    ))
+            if args.nav_history:
+                with closing(capital_etf.connect(CAPITAL_DB_PATH)) as conn:
+                    history_errors.extend(capital_etf.refresh_nav_history(conn, target))
+            etf = update_etf(target, fetch=not args.cached, backfill=args.backfill or args.cached, anchors=args.anchors)
+            etf["errors"] = history_errors + etf["errors"]
+            print(json.dumps(etf, ensure_ascii=False, indent=2))
+            return 0
         context = build_observer_context(target, fetch=False if args.dry_run else args.fetch, maximum_requests=args.max_mx_requests)
         if args.dry_run:
             maximum_sector_requests = sum(len(row["mapping"]["blocks"]) for row in context["sectors"] if row["mapping"]["quality"] in {"high", "usable"})
@@ -593,6 +649,10 @@ def main() -> int:
                 "minimum_runs_without_cache": (maximum_total_requests + request_budget - 1) // request_budget if request_budget else None,
             }, ensure_ascii=False, indent=2))
             return 0
+        try:
+            context["etf"] = update_etf(context["meta"]["trade_date"], fetch=args.fetch)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            context["etf"] = {"groups": [], "errors": [str(exc)]}
         outputs = write_outputs(context)
         print(json.dumps({"meta": context["meta"], "summary": context["summary"], "outputs": outputs}, ensure_ascii=False, indent=2))
         return 0

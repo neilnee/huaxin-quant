@@ -13,7 +13,22 @@ function renderModuleNav() { $("module-nav").innerHTML = Object.entries(MODULES)
 function renderModule() { const market = $("market-content"), capital = $("capital-content"), vcp = $("vcp-content"), signals=$("signals-content"), backtest=$("backtest-content"), placeholder = $("module-placeholder"), date = $("date-control"); market.classList.add("hidden");capital.classList.add("hidden");vcp.classList.add("hidden");signals.classList.add("hidden");backtest.classList.add("hidden"); placeholder.classList.add("hidden"); date.classList.add("hidden"); if (activeModule === "market") { market.classList.remove("hidden"); date.classList.remove("hidden"); return; } if (activeModule === "capital") { capital.classList.remove("hidden"); date.classList.remove("hidden"); loadCapital($("date-select").value); return; } if (activeModule === "vcp") { vcp.classList.remove("hidden"); date.classList.remove("hidden"); loadVcp($("date-select").value); return; } if(activeModule==="signals"){signals.classList.remove("hidden");date.classList.remove("hidden");loadSignals($("date-select").value);return;} if(activeModule==="backtest"){backtest.classList.remove("hidden");date.classList.remove("hidden");loadBacktest($("date-select").value);return;} placeholder.innerHTML = `<p class="section-label">${MODULES[activeModule]}</p><h2>模块尚未发布展示数据</h2><p>后续该模块将通过 <code>dashboard/data/</code> 发布独立数据包，由本面板只读展示。</p>`; placeholder.classList.remove("hidden"); }
 
 function loadCapitalContext(date){const all=window.QUANT_DASHBOARD_CAPITAL_CONTEXTS||{};if(all[date])return Promise.resolve(all[date]);return new Promise((resolve,reject)=>{const script=document.createElement("script");script.src=`data/${monthPath(date)}/capital_context_${date}.js`;script.onload=()=>{const value=(window.QUANT_DASHBOARD_CAPITAL_CONTEXTS||{})[date];script.remove();resolve(value);};script.onerror=()=>reject(new Error(`未找到 ${date} 的资金观测数据`));document.head.appendChild(script);});}
-async function loadCapital(date){try{capitalContext=await loadCapitalContext(date);renderCapital();}catch(error){$("capital-meta").textContent="当前日期尚未发布资金观测数据";$("capital-summary").innerHTML="";$("capital-sector-table").innerHTML="";$("capital-sector-detail").innerHTML=`<p class="muted">${esc(error.message)}</p>`;}}
+async function loadCapital(date) {
+  try {
+    const loaded = await loadCapitalContext(date);
+    if ($("date-select").value !== date) return;
+    capitalContext = loaded;
+    renderCapital();
+    renderCapitalEtf(capitalContext.etf);
+  } catch (error) {
+    if ($("date-select").value !== date) return;
+    $("capital-meta").textContent = "当前日期尚未发布资金观测数据";
+    $("capital-summary").innerHTML = "";
+    $("capital-sector-table").innerHTML = "";
+    $("capital-sector-detail").innerHTML = `<p class="muted">${esc(error.message)}</p>`;
+    renderCapitalEtf();
+  }
+}
 function capitalPct(value,digits=1){return value==null?"—":`${(Number(value)*100).toFixed(digits)}%`;}
 function capitalAmount(value){const n=Number(value);if(!Number.isFinite(n))return"—";return n>=1e8?`${(n/1e8).toFixed(1)}亿`:n>=1e4?`${(n/1e4).toFixed(0)}万`:n.toFixed(0);}
 function capitalState(value,scope=""){const labels={ACCELERATING:"流入加速",MIGRATING_IN:"明显流入",CONCENTRATED:"单股集中",NEUTRAL:"无明显流入",INFLOW_ACCELERATING:"流入增强",INFLOW_PERSISTENT:"持续流入",INFLOW_WEAKENING:"流入减弱",BALANCED:"资金平衡",OUTFLOW_WEAKENING:"流出减弱",OUTFLOW_PERSISTENT:"持续流出",OUTFLOW_ACCELERATING:"流出增强",MAPPING_UNRELIABLE:"映射不足",INSUFFICIENT:"数据待补",ENHANCED:"成交放大",STABLE:scope==="margin"?"融资稳定":"成交正常",WEAKENED:"成交收缩",INFLOW:"主力流入",OUTFLOW:"主力流出",LEVERAGING:"融资增加",DELEVERAGING:"融资下降"};const tiers={ACCELERATING:"tier-strong",INFLOW_ACCELERATING:"tier-strong",MIGRATING_IN:"tier-positive",INFLOW_PERSISTENT:"tier-positive",INFLOW:"tier-positive",ENHANCED:"tier-positive",LEVERAGING:"tier-positive",INFLOW_WEAKENING:"tier-neutral",OUTFLOW_WEAKENING:"tier-neutral",BALANCED:"tier-neutral",NEUTRAL:"tier-neutral",STABLE:"tier-neutral",CONCENTRATED:"tier-neutral",OUTFLOW_PERSISTENT:"tier-negative",OUTFLOW_ACCELERATING:"tier-negative",OUTFLOW:"tier-negative",WEAKENED:"tier-negative",DELEVERAGING:"tier-negative",INSUFFICIENT:"tier-pending",MAPPING_UNRELIABLE:"tier-unreliable"};return `<span class="capital-state ${tiers[value]||"tier-pending"}">${esc(labels[value]||value||"—")}</span>`;}

@@ -22,6 +22,8 @@ Huaxin Quant 是面向 A 股的候选发现、信号跟踪和研究复盘系统�
 
 物理存放位置与 Git 跟踪范围是两回事：本实例的 dashboard、daily_research 和 dev_logs 也通过软链访问云盘目录，其中生成数据及人工记录仍默认被 Git 忽略。
 
+本实例的 `position/`、`refer/` 与 `cache/research/` 同样软链至 OneDrive 项目中的同名路径，均由 Git 忽略。只有研究底稿子目录随云盘同步，`cache/` 下的活动数据库继续在本机运行。
+
 ## 3. 当前模块与依赖
 
 | 模块 | 主要输入 | 主要职责与下游 |

@@ -1,5 +1,5 @@
 .header-meta { text-align: right; }
-.header-meta .data-status { margin-top: 8px; font-size: 12px; }
+.header-meta .data-status { margin-top: 8px; font-size: var(--size-label); }
 .header-meta .date-picker { justify-content: flex-end; }
 #signals-table th:nth-child(2),
 #signals-table td:nth-child(2) { display: none; }
@@ -9,12 +9,12 @@
 #signals-table td:nth-child(7) { display: none; }
 .state-summary { max-width: 35%; }
 .state-reading { line-height: 1.8; }
-.state-duration { margin-top: 4px; color: #c8d2df; }
-.state-analysis { margin-top: 10px; color: #d5deea; }
+.state-duration { margin-top: 4px; color: var(--text); }
+.state-analysis { margin-top: 10px; color: var(--text); }
 .state-transition { margin-top: 12px; color: var(--warn); font-weight: 600; }
 
 @media (max-width: 900px) {
   .header-meta { text-align: left; }
   .state-summary { max-width: none; }
 }
-.liquidity-tag { color: var(--accent); background: #183446; border-color: #315f76; }
+.liquidity-tag { color: var(--accent); background: var(--tone-info); border-color: #315f76; }

@@ -11,7 +11,7 @@
 
 .backtest-lifecycle-grid h3 {
   margin: 0 0 10px;
-  font-size: 14px;
+  font-size: var(--size-body);
 }
 
 #backtest-lifecycle-setup-table,

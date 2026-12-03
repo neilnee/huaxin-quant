@@ -27,7 +27,7 @@
   gap: 12px;
   margin-top: 12px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--size-label);
 }
 
 .backtest-pagination > div {
@@ -48,7 +48,7 @@
 
 .backtest-pagination button.active {
   border-color: var(--accent);
-  background: #223148;
+  background: var(--surface-hover);
   color: var(--accent);
 }
 

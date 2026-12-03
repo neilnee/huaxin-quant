@@ -204,14 +204,283 @@ renderVcp = function () {
 };
 
 function renderStateRules() { const e=context.market_state_explainer, rules=$("state-rules"); if(!e)return; const metrics=e.current.metrics.map((v)=>`<div><span>${esc(v.label)}</span><b>${esc(v.value)}</b></div>`).join(""); const matched=e.current.matched.map((v)=>`<li>${esc(v)}</li>`).join(""); const states=e.states.map((v)=>`<tr class="${v.active?"active-rule":""}"><td><span class="state-rule-name"><span>${esc(v.name)}</span>${v.active?"<span class='tag'>当前</span>":""}</span></td><td>${esc(v.rule)}</td><td>${esc(v.confirm)}</td><td>${esc(v.meaning)}</td></tr>`).join(""); const scores=e.score_rules.map((v)=>`<article><h4>${esc(v.name)}</h4><p>${esc(v.rule)}</p><span>${esc(v.direction)}</span></article>`).join(""); const liquidity=e.liquidity||{},liquidityMetrics=(liquidity.metrics||[]).map((v)=>`<div><span>${esc(v.label)}</span><b>${esc(v.value)}</b></div>`).join(""); const liquidityHtml=liquidity.overlay_label?`<div class="liquidity-overlay ${liquidity.high_concentration?"concentrated":""}"><div class="liquidity-heading"><div><p class="section-label">市场量能 × 当前状态</p><h3>${esc(liquidity.overlay_label)}</h3></div><div class="liquidity-tags"><span>${esc(liquidity.level_label)}</span><span>${esc(liquidity.breadth_label)}</span><span>旁路观察</span></div></div><p>${esc(liquidity.summary)}</p><div class="liquidity-metrics">${liquidityMetrics}</div></div>`:""; rules.innerHTML=`<div class="rules-current"><div><p class="section-label">当前判定</p><h3>${esc(e.current.label)}</h3><ul>${matched}</ul></div><div class="rule-metrics">${metrics}</div></div>${liquidityHtml}<div class="rules-all"><p class="section-label">完整状态规则</p><div class="table-scroll"><table><thead><tr><th>状态</th><th>触发规则</th><th>确认</th><th>含义</th></tr></thead><tbody>${states}</tbody></table></div></div><div class="score-rules"><p class="section-label">四项分数口径</p><div>${scores}</div></div>`; }
-function renderState() { const s = context.market_state, a = context.breadth.all_a, liquidity=context.market_liquidity||context.market_state_explainer?.liquidity; $("market-state").textContent = s.label; $("state-duration").textContent = `已持续 ${s.duration_days} 个交易日${s.structure_tag?` · ${s.structure_tag}`:""}`; const liquidityTag=liquidity?.overlay_label?`<span class="tag liquidity-tag" title="量能旁路观察，不参与市场状态计算">量能：${esc(liquidity.overlay_label)}</span>`:""; $("risk-tags").innerHTML = liquidityTag+s.risk_tags.map((v) => `<span class="tag">${esc(v)}</span>`).join(""); $("state-analysis").textContent = s.analysis; const transition = $("state-transition"); if (s.transition) { transition.textContent = s.transition; transition.classList.remove("hidden"); } else transition.classList.add("hidden"); $("data-status").textContent = `数据更新至 ${context.meta.run_date} · 全A覆盖 ${a.valid_count}/${a.universe_size} (${pct(a.coverage_ratio * 100)})`; renderStateRules(); }
-function renderDailyMainline() { const m=context.daily_mainline||{},panel=$("daily-mainline");if(!m.name){panel.innerHTML="<p class='muted'>该交易日尚未生成今日盘面主线</p>";return;}const candidateView=m.selection_basis==="market_candidates"||m.status!=="clear";const statusLabel={clear:"盘面共振",unclear:"事件主线待确认",degraded:"降级结果"}[m.status]||"待确认";const blocks=(m.strong_blocks||[]).map(v=>`<div class="mainline-block"><b>${esc(v.block_name)}</b><span>${esc(LABELS[v.block_type]||v.block_type)} · 当日相对 ${pct(v.relative_strength_1)} · 上涨 ${pct(v.up_breadth)} · 量能 ${Number(v.volume_activity).toFixed(2)}x</span></div>`).join("");const stocks=(m.strong_stocks||[]).map(v=>`<div class="mainline-stock"><b>${esc(v.name)}</b><small>${esc(v.code)}</small><span class="${cls(v.return_1)}">${pct(v.return_1)}</span><i>RPS1 ${Number(v.rps1_market).toFixed(0)}</i><em>关联：${esc((v.selected_block_names||[]).join(" / ")||"—")}</em></div>`).join("");const evidence=(m.evidence||[]).map(v=>`<li><span>${esc(v.date)} · ${esc(v.source||"来源待核")}</span>${esc(v.title)}</li>`).join("");panel.innerHTML=`<div class="mainline-head"><div><p class="section-label">今日盘面主线</p><h2>${esc(m.name)}</h2></div><span class="mainline-status status-${esc(m.status||"degraded")}">${statusLabel}</span></div><div class="mainline-story"><div><p class="detail-heading">${candidateView?"催化待核验":"核心事件"}</p><p>${esc(m.core_event||"—")}</p></div><div><p class="detail-heading">叙事逻辑</p><p>${esc(m.narrative_logic||"—")}</p></div></div><div class="mainline-evidence-grid"><section><p class="detail-heading">${candidateView?"行情强势候选":"主线强势板块"}</p>${blocks||"<p class='muted'>暂无符合门槛的行情候选</p>"}</section><section><p class="detail-heading">${candidateView?"候选代表股":"主线强势个股"}</p>${stocks||"<p class='muted'>暂无通过校验的核心个股</p>"}</section></div>${evidence?`<div class="mainline-news"><p class="detail-heading">${candidateView?"参考资讯（非已确认催化）":"核心事件依据"}</p><ul>${evidence}</ul></div>`:""}${m.reason?`<p class="detail-meta">降级原因：${esc(m.reason)}</p>`:""}`;}
-function trendSparkline(v) { const data=v.trend_series||[], state=v.above_ma20&&v.above_ma60?"up":v.above_ma60?"pullback":"down", label={up:"上行结构",pullback:"回调观察",down:"弱势结构"}[state]; if(data.length<2)return `<span class="trend-sparkline ${state}">${label}</span>`; const width=132,height=42,pad=3,values=data.flatMap((p)=>[p.close,p.ma20,p.ma60]),min=Math.min(...values),max=Math.max(...values),span=max-min||1,y=(x)=>((max-x)/span*(height-pad*2)+pad).toFixed(1),points=(key)=>data.map((p,i)=>`${(i/(data.length-1)*(width-pad*2)+pad).toFixed(1)},${y(p[key])}`).join(" "); return `<span class="trend-sparkline ${state}" title="红线：价格；蓝线：MA20；灰线：MA60"><svg viewBox="0 0 ${width} ${height}" role="img" aria-label="20日价格与均线趋势"><polyline class="spark-ma60" points="${points("ma60")}"/><polyline class="spark-ma20" points="${points("ma20")}"/><polyline class="spark-close" points="${points("close")}"/></svg><small><b>${label}</b><i class="close"></i>价 <i class="ma20"></i>20 <i class="ma60"></i>60</small></span>`; }
-function shortTrend(v) { return v.ma20_slope_5>=0.2?`<span class="trend-arrow up">↗ 上行</span>`:v.ma20_slope_5<=-0.2?`<span class="trend-arrow down">↘ 下行</span>`:`<span class="trend-arrow flat">→ 走平</span>`; }
-function averageVolatility(v) { const level=v.volatility_score>=75?"high":v.volatility_score>=40?"medium":"low", label={high:"高波动",medium:"中波动",low:"低波动"}[level]; return `<span class="volatility ${level}" title="过去14个交易日的平均真实波幅占当前价格的比例">${label} <small>${pct(v.atr14_pct)}</small></span>`; }
-function drawdown(v) { const value=v.distance_high60_pct; if(value>=-0.005)return `<span class="drawdown high">60日新高</span>`; const level=value>=-5?"shallow":value>=-15?"medium":"deep", label={shallow:"浅回撤",medium:"中度回撤",deep:"深度回撤"}[level]; return `<span class="drawdown ${level}">${label} <small>${pct(value)}</small></span>`; }
-function recentVolume(v) { const value=v.volume_ratio_5_20??v.volume_ratio_20, level=value>=1.15?"active":value>=0.9?"normal":"contract", label={active:"活跃",normal:"常态",contract:"收缩"}[level]; return `<span class="recent-volume ${level}" title="5日平均成交量 / 20日平均成交量">${label} <small>${Number(value).toFixed(2)}x</small></span>`; }
-function renderIndexes() { const rows = Object.entries(context.indexes).map(([n,v]) => `<tr><td>${esc(INDEX_LABELS[n] || n)}</td><td class="return-col ${cls(v.return_1)}">${pct(v.return_1)}</td><td class="return-col ${cls(v.return_5)}">${pct(v.return_5)}</td><td class="return-col ${cls(v.return_20)}">${pct(v.return_20)}</td><td>${drawdown(v)}</td><td>${trendSparkline(v)}</td><td>${recentVolume(v)}</td><td>${shortTrend(v)}</td><td>${averageVolatility(v)}</td></tr>`).join(""); $("index-table").innerHTML = `<thead><tr><th>指数</th><th class="return-col">1日</th><th class="return-col">5日</th><th class="return-col">20日</th><th>阶段位置</th><th>20日趋势</th><th>近期量能</th><th>短期趋势</th><th>14日平均波动</th></tr></thead><tbody>${rows}</tbody>`; }
+function renderState() {
+  const s = context.market_state || {}, a = context.breadth?.all_a || {}, liquidity = context.market_liquidity || context.market_state_explainer?.liquidity;
+  const explainer = context.market_state_explainer || {};
+  const panel = $("state-panel");
+  const regimeKey = String(s.raw_label || s.confirmed_state || "DEFENSIVE").toUpperCase();
+  if (panel) panel.dataset.regime = regimeKey;
+  $("market-state").textContent = s.label || "—";
+  $("state-duration").textContent = `持续 ${s.duration_days ?? "—"} 交易日${s.structure_tag ? ` · ${s.structure_tag}` : ""}`;
+  const liquidityTag = liquidity?.overlay_label ? `<span class="tag liquidity-tag" title="量能旁路观察，不参与市场状态计算">量能 · ${esc(liquidity.overlay_label)}</span>` : "";
+  const oppTag = s.local_opportunity ? `<span class="tag opp-tag" title="存在跨层级强势板块或题材：${esc(s.strong_industry_count ?? 0)}行业 / ${esc(s.strong_concept_count ?? 0)}题材">局部机会 ${esc(s.strong_industry_count ?? 0)}/${esc(s.strong_concept_count ?? 0)}</span>` : "";
+  $("risk-tags").innerHTML = liquidityTag + (s.risk_tags || []).map((v) => `<span class="tag">${esc(v)}</span>`).join("") + oppTag;
+  $("state-analysis").textContent = s.analysis || "—";
+  const transition = $("state-transition");
+  if (s.transition) { transition.textContent = s.transition; transition.classList.remove("hidden"); } else transition.classList.add("hidden");
+  $("data-status").textContent = `数据更新至 ${context.meta.run_date} · 全A覆盖 ${a.valid_count}/${a.universe_size} (${pct((a.coverage_ratio || 0) * 100)})`;
+
+  // 5-stage Market Regime Spectrum Rail (minimal, self-explanatory)
+  const spectrumEl = $("state-spectrum");
+  if (spectrumEl) {
+    const order = ["防御期", "弱势震荡", "修复期", "结构行情", "趋势扩散"];
+    const activeName = s.label || "";
+    const stateList = order.map((name) => ({ name, active: name === activeName }));
+    spectrumEl.innerHTML = `<div class="spectrum-track">${stateList.map((st, idx) => `<div class="spectrum-step ${st.active ? "is-active" : ""}" data-step="${idx}"><i></i><span>${esc(st.name)}</span></div>`).join("")}</div>`;
+  }
+
+  // Full-A Breadth Energy Bar fused with center Median Return
+  const breadthEl = $("state-breadth");
+  if (breadthEl && a.valid_count) {
+    const total = Math.max(1, Number(a.valid_count));
+    const up = Number(a.advance_count || 0), down = Number(a.decline_count || 0), flat = Number(a.flat_count || 0);
+    const upPct = (up / total * 100).toFixed(1), downPct = (down / total * 100).toFixed(1), flatPct = Math.max(0, 100 - Number(upPct) - Number(downPct)).toFixed(1);
+    const med = a.median_return_1;
+    const medTxt = med == null ? "—" : `${med > 0 ? "+" : ""}${Number(med).toFixed(2)}%`;
+    breadthEl.innerHTML = `<div class="breadth-bar" title="全A 涨 ${up} · 平 ${flat} · 跌 ${down}" role="img" aria-label="上涨${up}家，平盘${flat}家，下跌${down}家"><span class="bar-up" style="width:${upPct}%"></span><span class="bar-flat" style="width:${flatPct}%"></span><span class="bar-down" style="width:${downPct}%"></span></div><div class="breadth-counts"><span class="c-up">涨 <b>${up.toLocaleString("zh-CN")}</b> <small>${upPct}%</small></span><span class="c-median" title="平盘 ${flat} 家">个股中位 <b class="${cls(med)}">${medTxt}</b></span><span class="c-down">跌 <b>${down.toLocaleString("zh-CN")}</b> <small>${downPct}%</small></span></div>`;
+  } else if (breadthEl) {
+    breadthEl.innerHTML = "";
+  }
+
+  // 4-Axis Quant Telemetry Gauges (from explainer.current.metrics)
+  const telemetryEl = $("state-telemetry");
+  const metricsList = explainer.current?.metrics || [];
+  if (telemetryEl && metricsList.length) {
+    const scoreDefs = [
+      { key: "趋势分", label: "趋势动能", tone: "blue" },
+      { key: "广度分", label: "市场广度", tone: "teal" },
+      { key: "波动风险分", label: "波动风险", tone: "warn", invert: true },
+      { key: "轮动分", label: "板块轮动", tone: "violet" },
+    ];
+    const scoreCards = scoreDefs.map((def) => {
+      const hit = metricsList.find((m) => m.label === def.key);
+      const raw = Number(hit?.value);
+      const valid = Number.isFinite(raw);
+      const clamped = valid ? Math.max(0, Math.min(100, raw)) : 0;
+      const toneClass = def.invert && raw >= 75 ? "tone-danger" : `tone-${def.tone}`;
+      return `<div class="telemetry-card ${toneClass}"><div class="telemetry-top"><span>${def.label}</span><b>${valid ? raw.toFixed(1) : "—"}</b></div><div class="telemetry-meter"><i style="width:${clamped}%"></i></div></div>`;
+    }).join("");
+    telemetryEl.innerHTML = scoreCards;
+  } else if (telemetryEl) {
+    telemetryEl.innerHTML = "";
+  }
+
+  // Single-Line Inline Telemetry Ticker
+  const microEl = $("state-micro-kpis");
+  if (microEl) {
+    const idxMa20 = metricsList.find((m) => m.label === "站上 MA20 宽基")?.value;
+    const items = [
+      idxMa20 != null ? ["宽基>MA20", String(idxMa20)] : null,
+      a.above_ma20_ratio != null ? ["全A>MA20", pct(a.above_ma20_ratio, 1)] : null,
+      a.above_ma60_ratio != null ? ["全A>MA60", pct(a.above_ma60_ratio, 1)] : null,
+      liquidity?.turnover_ratio_5_20 != null ? ["量比", `${Number(liquidity.turnover_ratio_5_20).toFixed(2)}x`] : null,
+      liquidity?.up_amount_share != null ? ["涨额占比", pct(liquidity.up_amount_share, 1)] : null,
+    ].filter(Boolean);
+    microEl.innerHTML = items.map(([k, v]) => `<span><small>${k}</small><b>${esc(v)}</b></span>`).join("");
+  }
+
+  renderStateRules();
+}
+function renderDailyMainline() {
+  const m = context.daily_mainline || {}, panel = $("daily-mainline");
+  if (!m.name) { panel.innerHTML = "<p class='muted'>该交易日尚未生成今日盘面主线</p>"; return; }
+  const candidateView = m.selection_basis === "market_candidates" || m.status !== "clear";
+  const statusLabel = { clear: "盘面共振", unclear: "事件主线待确认", degraded: "降级结果" }[m.status] || "待确认";
+  const rawBlocks = m.strong_blocks || [], rawStocks = m.strong_stocks || [];
+  const avgBreadth = rawBlocks.length ? rawBlocks.reduce((acc, b) => acc + Number(b.up_breadth || 0), 0) / rawBlocks.length : null;
+  const resonanceSummary = rawBlocks.length
+    ? `<span class="ml-head-meta">${rawBlocks.length} 板块共振${avgBreadth != null ? ` · 均涨覆盖 <b>${pct(avgBreadth, 1)}</b>` : ""}</span>`
+    : "";
+
+  const blocks = rawBlocks.map((v, i) => {
+    const breadthVal = Math.max(0, Math.min(100, Number(v.up_breadth || 0)));
+    const tip = `${LABELS[v.block_type] || v.block_type}${v.daily_strong_density != null ? ` · 强势密度 ${pct(v.daily_strong_density, 0)}` : ""}`;
+    return `<div class="ml-block-row" title="${esc(tip)}"><div class="ml-block-main"><span class="ml-rank">${String(i + 1).padStart(2, "0")}</span><b>${esc(v.block_name)}</b><span class="ml-block-stats">覆盖 ${pct(v.up_breadth, 1)} · 量能 ${Number(v.volume_activity).toFixed(2)}x</span><span class="ml-rs ${cls(v.relative_strength_1)}">${v.relative_strength_1 > 0 ? "+" : ""}${pct(v.relative_strength_1)}</span></div><div class="ml-breadth-bar"><i style="width:${breadthVal}%"></i></div></div>`;
+  }).join("");
+
+  const stocks = rawStocks.map((v) => {
+    const ret = Number(v.return_1);
+    const isLimit = Number.isFinite(ret) && ret >= 9.8;
+    const links = (v.selected_block_names || []).join(" / ") || "—";
+    const metrics = [`RPS1 ${Number(v.rps1_market).toFixed(0)}`, v.volume_ratio_20 != null ? `量比 ${Number(v.volume_ratio_20).toFixed(2)}x` : ""].filter(Boolean).join(" · ");
+    return `<div class="ml-stock-card ${isLimit ? "is-limit" : ""}"><div class="ml-stock-top"><div class="ml-stock-id"><b>${esc(v.name)}</b><small>${esc(v.code)}</small></div><span class="ml-stock-ret ${cls(ret)}">${ret > 0 ? "+" : ""}${pct(ret)}</span></div><div class="ml-stock-foot"><span class="ml-stock-concepts">${esc(links)}</span><span class="ml-stock-metrics">${esc(metrics)}</span></div></div>`;
+  }).join("");
+
+  const evidence = (m.evidence || []).map((v) => `<li><span class="ml-ev-date">${esc(v.date)}</span><span class="ml-ev-source">${esc(v.source || "来源待核")}</span><span class="ml-ev-title">${esc(v.title)}</span></li>`).join("");
+
+  panel.dataset.status = m.status || "degraded";
+  panel.innerHTML = `<div class="mainline-head"><div class="ml-title-wrap"><p class="section-label ml-live-eyebrow">DAILY MAINLINE</p><h2>${esc(m.name)}</h2></div><div class="ml-head-right">${resonanceSummary}<span class="mainline-status status-${esc(m.status || "degraded")}"><i></i>${statusLabel}</span></div></div><div class="mainline-story"><div class="ml-catalyst"><p class="detail-heading">${candidateView ? "催化待核验" : "核心事件"}</p><p>${esc(m.core_event || "—")}</p></div><div class="ml-narrative"><p class="detail-heading">叙事逻辑</p><p>${esc(m.narrative_logic || "—")}</p></div></div><div class="mainline-evidence-grid"><section><div class="ml-col-head"><p class="detail-heading">${candidateView ? "行情强势候选" : "主线强势板块"}</p><span>相对强度与上涨覆盖</span></div><div class="ml-block-list">${blocks || "<p class='muted'>暂无符合门槛的行情候选</p>"}</div></section><section><div class="ml-col-head"><p class="detail-heading">${candidateView ? "候选代表股" : "主线强势个股"}</p><span>核心涨跌幅与归属概念</span></div><div class="ml-stock-grid">${stocks || "<p class='muted'>暂无通过校验的核心个股</p>"}</div></section></div>${evidence ? `<div class="mainline-news"><p class="detail-heading">${candidateView ? "参考资讯" : "催化依据"}</p><ul>${evidence}</ul></div>` : ""}${m.reason ? `<p class="detail-meta">降级原因：${esc(m.reason)}</p>` : ""}`;
+}
+function indexTrendState(v) {
+  const state = v.above_ma20 && v.above_ma60 ? "up" : v.above_ma60 ? "pullback" : "down";
+  const label = { up: "上行", pullback: "回调", down: "弱势" }[state];
+  return { state, label };
+}
+function indexDrawdownMeta(v) {
+  const value = Number(v.distance_high60_pct);
+  if (!Number.isFinite(value)) return { level: "normal", label: "—", valueText: "—", pctFill: 0 };
+  const pctFill = Math.max(6, Math.min(100, 100 + value * 2.5));
+  if (value >= -0.005) return { level: "high", label: "60日新高", valueText: "0.00%", pctFill: 100 };
+  if (value >= -5) return { level: "shallow", label: "浅回撤", valueText: `${value.toFixed(2)}%`, pctFill };
+  if (value >= -15) return { level: "medium", label: "中度回撤", valueText: `${value.toFixed(2)}%`, pctFill };
+  return { level: "deep", label: "深度回撤", valueText: `${value.toFixed(2)}%`, pctFill };
+}
+function indexVolumeMeta(v) {
+  const value = Number(v.volume_ratio_5_20 ?? v.volume_ratio_20);
+  if (!Number.isFinite(value)) return { level: "normal", label: "—", valueText: "—", pctFill: 0 };
+  const level = value >= 1.15 ? "active" : value >= 0.9 ? "normal" : "contract";
+  const label = { active: "放量活跃", normal: "量能常态", contract: "成交收缩" }[level];
+  const pctFill = Math.max(8, Math.min(100, (value / 1.6) * 100));
+  return { level, label, valueText: `${value.toFixed(2)}x`, pctFill };
+}
+function indexShortTrendMeta(v) {
+  const slope = Number(v.ma20_slope_5);
+  const valid = Number.isFinite(slope);
+  const slopeTxt = valid ? `${slope > 0 ? "+" : ""}${slope.toFixed(2)}%` : "—";
+  const mag = valid ? Math.min(50, Math.abs(slope) / 2.5 * 50) : 0;
+  const barStyle = valid && slope >= 0
+    ? `left:50%;width:${Math.max(4, mag).toFixed(1)}%`
+    : `left:${(50 - Math.max(4, mag)).toFixed(1)}%;width:${Math.max(4, mag).toFixed(1)}%`;
+  if (valid && slope >= 0.2) return { level: "up", label: "↗ 短期上行", slopeTxt, barStyle };
+  if (valid && slope <= -0.2) return { level: "down", label: "↘ 短期下行", slopeTxt, barStyle };
+  return { level: "flat", label: "→ 短期走平", slopeTxt, barStyle: "left:47%;width:6%" };
+}
+function indexVolatilityMeta(v) {
+  const score = Number(v.volatility_score);
+  const atr = Number(v.atr14_pct);
+  const level = score >= 75 ? "high" : score >= 40 ? "medium" : "low";
+  const label = { high: "高波动", medium: "中波动", low: "低波动" }[level];
+  const atrTxt = Number.isFinite(atr) ? `${atr.toFixed(2)}%` : "—";
+  const scoreTip = Number.isFinite(score) ? `14日平均波动 · 波动风险分 ${score.toFixed(0)}` : "14日平均波动";
+  const pctFill = Number.isFinite(score) ? Math.max(6, Math.min(100, score)) : 0;
+  return { level, label, atrTxt, scoreTip, pctFill };
+}
+function indexAuxChart(v, keyId) {
+  const data = v.trend_series || [];
+  const { state } = indexTrendState(v);
+  if (data.length < 2) return "";
+  const width = 320, height = 44, padL = 2, padR = 4, padT = 5, padB = 4;
+  const plotW = width - padL - padR, plotH = height - padT - padB;
+  const values = data.flatMap((p) => [p.close, p.ma20, p.ma60]).filter(Number.isFinite);
+  const rawMin = Math.min(...values), rawMax = Math.max(...values);
+  const margin = Math.max((rawMax - rawMin) * 0.1, rawMax * 0.005 || 1);
+  const min = rawMin - margin, max = rawMax + margin, span = max - min || 1;
+  const x = (i) => padL + (i / (data.length - 1)) * plotW;
+  const y = (val) => padT + ((max - val) / span) * plotH;
+  const pts = (key) => data.map((p, i) => `${x(i).toFixed(1)},${y(p[key]).toFixed(1)}`).join(" ");
+  const lastIdx = data.length - 1, lastClose = data[lastIdx].close;
+  const lastX = x(lastIdx).toFixed(1), lastY = y(lastClose).toFixed(1);
+  const gradId = `idx-g-${String(keyId).replace(/[^a-z0-9_-]/gi, "")}`;
+  const gradColor = { up: "#f24957", pullback: "#f0b45a", down: "#1dc794" }[state];
+  const areaPts = `${x(0).toFixed(1)},${(height - padB).toFixed(1)} ${pts("close")} ${lastX},${(height - padB).toFixed(1)}`;
+  return `<div class="idx-spark-strip ${state}" data-index-key="${esc(keyId)}">
+    <span class="idx-hover-pill"></span>
+    <svg viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(INDEX_LABELS[keyId] || keyId)} 20日价格与均线趋势">
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${gradColor}" stop-opacity="0.22"/>
+          <stop offset="85%" stop-color="${gradColor}" stop-opacity="0.02"/>
+          <stop offset="100%" stop-color="${gradColor}" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <line class="idx-ref-line" x1="${padL}" y1="${lastY}" x2="${width - padR}" y2="${lastY}"/>
+      <polygon points="${areaPts}" fill="url(#${gradId})"/>
+      <polyline class="spark-ma60" points="${pts("ma60")}"/>
+      <polyline class="spark-ma20" points="${pts("ma20")}"/>
+      <polyline class="spark-close" points="${pts("close")}"/>
+      <circle class="spark-dot" cx="${lastX}" cy="${lastY}" r="2.2"/>
+      <line class="idx-xhair hidden" x1="0" y1="${padT}" x2="0" y2="${height - padB}"/>
+      <circle class="idx-xhair-dot hidden" cx="0" cy="0" r="2.6"/>
+    </svg>
+  </div>`;
+}
+function bindIndexCardCharts(entries) {
+  const map = new Map(entries);
+  const padL = 2, padR = 4, width = 320, height = 44, padT = 5, padB = 4, plotW = width - padL - padR, plotH = height - padT - padB;
+  document.querySelectorAll(".idx-spark-strip[data-index-key]").forEach((box) => {
+    const v = map.get(box.dataset.indexKey);
+    const data = v?.trend_series || [];
+    if (data.length < 2) return;
+    const svg = box.querySelector("svg"), xhair = box.querySelector(".idx-xhair"), dot = box.querySelector(".idx-xhair-dot"), readout = box.querySelector(".idx-hover-pill");
+    const values = data.flatMap((p) => [p.close, p.ma20, p.ma60]).filter(Number.isFinite);
+    const rawMin = Math.min(...values), rawMax = Math.max(...values);
+    const margin = Math.max((rawMax - rawMin) * 0.1, rawMax * 0.005 || 1);
+    const min = rawMin - margin, max = rawMax + margin, span = max - min || 1;
+    const x = (i) => padL + (i / (data.length - 1)) * plotW;
+    const y = (val) => padT + ((max - val) / span) * plotH;
+    svg.onpointermove = (ev) => {
+      const rect = svg.getBoundingClientRect();
+      const svgX = (ev.clientX - rect.left) / Math.max(1, rect.width) * width;
+      const frac = Math.max(0, Math.min(1, (svgX - padL) / plotW));
+      const idx = Math.round(frac * (data.length - 1));
+      const pt = data[idx];
+      const cx = x(idx).toFixed(1), cy = y(pt.close).toFixed(1);
+      xhair.setAttribute("x1", cx); xhair.setAttribute("x2", cx); xhair.classList.remove("hidden");
+      dot.setAttribute("cx", cx); dot.setAttribute("cy", cy); dot.classList.remove("hidden");
+      const dayOffset = idx === data.length - 1 ? "最新" : `T-${data.length - 1 - idx}`;
+      readout.textContent = `${dayOffset}  收 ${Number(pt.close).toFixed(1)} · MA20 ${Number(pt.ma20).toFixed(1)}`;
+      box.classList.add("is-hovering");
+    };
+    svg.onpointerleave = () => {
+      xhair.classList.add("hidden"); dot.classList.add("hidden");
+      readout.textContent = ""; box.classList.remove("is-hovering");
+    };
+  });
+}
+function renderIndexes() {
+  const entries = Object.entries(context.indexes || {});
+  const ma20Count = entries.filter(([, v]) => v.above_ma20).length;
+  const ma60Count = entries.filter(([, v]) => v.above_ma60).length;
+  const upCount = entries.filter(([, v]) => Number(v.return_1) > 0).length;
+  const pillsEl = $("index-summary-pills");
+  if (pillsEl) {
+    pillsEl.innerHTML = `<span>收红 <b>${upCount}/${entries.length}</b></span><i class="idx-meta-sep"></i><span>>MA20 <b>${ma20Count}/${entries.length}</b></span><i class="idx-meta-sep"></i><span>>MA60 <b>${ma60Count}/${entries.length}</b></span>`;
+  }
+  const cardsEl = $("index-cards");
+  if (!cardsEl) return;
+  cardsEl.innerHTML = entries.map(([n, v]) => {
+    const { state, label: structLabel } = indexTrendState(v);
+    const dd = indexDrawdownMeta(v);
+    const vol = indexVolumeMeta(v);
+    const st = indexShortTrendMeta(v);
+    const vt = indexVolatilityMeta(v);
+    const closeTxt = v.close == null ? "—" : Number(v.close).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const r1 = Number(v.return_1), r5 = Number(v.return_5), r20 = Number(v.return_20);
+    const fmtRet = (val) => !Number.isFinite(val) ? "—" : `${val > 0 ? "+" : ""}${val.toFixed(2)}%`;
+    return `<article class="idx-card state-${state}">
+      <div class="idx-head">
+        <div class="idx-head-top">
+          <div class="idx-id"><b>${esc(INDEX_LABELS[n] || n)}</b><small>${esc(v.code || "")}</small><span class="idx-struct-txt ${state}">${structLabel}</span></div>
+          <div class="idx-quote"><strong>${closeTxt}</strong><span class="idx-chg ${cls(r1)}">${fmtRet(r1)}</span></div>
+        </div>
+        <div class="idx-head-sub">
+          <span class="idx-sub-rets">5日 <b class="${cls(r5)}">${fmtRet(r5)}</b><em>·</em>20日 <b class="${cls(r20)}">${fmtRet(r20)}</b></span>
+          <span class="idx-ma-flags"><i class="${v.above_ma20 ? "is-on" : ""}">MA20</i><i class="${v.above_ma60 ? "is-on" : ""}">MA60</i></span>
+        </div>
+      </div>
+      <div class="idx-diag-matrix">
+        <div class="idx-diag-cell diag-dd-${dd.level}" title="阶段位置：收盘价距近60日高点回撤">
+          <div class="idx-diag-row"><strong class="drawdown ${dd.level}">${dd.label}</strong><small>${dd.valueText}</small></div>
+          <div class="idx-diag-bar"><i style="width:${dd.pctFill}%"></i></div>
+        </div>
+        <div class="idx-diag-cell diag-st-${st.level}" title="短期趋势：MA20 五日斜率">
+          <div class="idx-diag-row"><strong class="trend-arrow ${st.level}">${st.label}</strong><small>${st.slopeTxt}</small></div>
+          <div class="idx-diag-bar is-center"><i style="${st.barStyle}"></i></div>
+        </div>
+        <div class="idx-diag-cell diag-vol-${vol.level}" title="近期量能：5日均量 ÷ 20日均量">
+          <div class="idx-diag-row"><strong class="recent-volume ${vol.level}">${vol.label}</strong><small>${vol.valueText}</small></div>
+          <div class="idx-diag-bar has-mid"><i style="width:${vol.pctFill}%"></i></div>
+        </div>
+        <div class="idx-diag-cell diag-vt-${vt.level}" title="${esc(vt.scoreTip)}">
+          <div class="idx-diag-row"><strong class="volatility ${vt.level}">${vt.label}</strong><small>${vt.atrTxt}</small></div>
+          <div class="idx-diag-bar"><i style="width:${vt.pctFill}%"></i></div>
+        </div>
+      </div>
+      ${indexAuxChart(v, n)}
+    </article>`;
+  }).join("");
+  bindIndexCardCharts(entries);
+}
 function historyFor(name) { return (context.sector_history[currentKind] || []).find((v) => v.block_name === name)?.points || []; }
 function renderSectorTabs() { $("sector-tabs").innerHTML = Object.entries(LABELS).map(([k,v]) => `<button class="${k === currentKind ? "active" : ""}" data-kind="${k}">${v}</button>`).join(""); $("sector-tabs").querySelectorAll("button").forEach((b) => b.onclick = () => { currentKind=b.dataset.kind; selectedName=null; renderSectors(); }); }
 function renderRankTabs() { const labels={rank_20:"20日",rank_5:"5日"}; $("rank-window-tabs").innerHTML=Object.entries(labels).map(([k,v])=>`<button class="${k===rankWindow?"active":""}" data-window="${k}">${v}</button>`).join(""); $("rank-window-tabs").querySelectorAll("button").forEach((b)=>b.onclick=()=>{rankWindow=b.dataset.window;renderRankTabs();renderMatrix();}); }
@@ -225,7 +494,7 @@ function renderMatrix() { const days=(context.sector_rank_matrix[currentKind]?.[
  function renderSectors() { renderSectorTabs(); const rows=context.sector_rankings[currentKind]||[]; if(!rows.length)return; if(!selectedName||!rows.some((v)=>v.block_name===selectedName))selectedName=rows[0].block_name; const body=rows.map((v)=>`<tr class="${v.block_name===selectedName?"selected":""}" data-name="${esc(v.block_name)}"><td>${v.rank_20}<br><span class="muted">前${pct(v.rank_pct_20*100,1)}</span></td><td>${esc(v.block_name)}</td><td>${sectorPhaseTag(v)}</td><td>${sectorHealthTag(v)}</td><td class="${cls(v.relative_strength_20)}">${pct(v.relative_strength_20)}</td><td class="${cls(v.relative_strength_5)}">${pct(v.relative_strength_5)}</td></tr>`).join(""); $("sector-table").innerHTML=`<thead><tr><th>20日排名</th><th>板块</th><th>阶段</th><th>阶段趋势</th><th>20日相对强度</th><th>5日相对强度</th></tr></thead><tbody>${body}</tbody>`; $("sector-table").querySelectorAll("tbody tr").forEach((tr)=>tr.onclick=()=>{selectedName=tr.dataset.name;renderSectors();}); renderDetail(rows.find((v)=>v.block_name===selectedName));renderRankTabs();renderMatrix(); }
 function loadContext(date) { const contexts=window.QUANT_DASHBOARD_MARKET_CONTEXTS||{}; if(contexts[date])return Promise.resolve(contexts[date]); return new Promise((resolve,reject)=>{const script=document.createElement("script");script.src=`data/${monthPath(date)}/market_context_${date}.js`;script.onload=()=>{const value=(window.QUANT_DASHBOARD_MARKET_CONTEXTS||{})[date];script.remove();resolve(value);};script.onerror=()=>reject(new Error(`无法加载 ${date} 的市场数据`));document.head.appendChild(script);}); }
 async function load(date){try{context=await loadContext(date);if(!context)throw new Error(`缺少 ${date} 的市场数据`);$("load-error").classList.add("hidden");renderState();renderDailyMainline();renderIndexes();renderSectors();}catch(error){const n=$("load-error");n.textContent=error.message;n.classList.remove("hidden");}}
-function main(){const data=window.QUANT_DASHBOARD_INDEX?.market;if(!data?.latest){const n=$("load-error");n.textContent="尚未生成市场展示数据，请先运行市场模块。";n.classList.remove("hidden");return;}const s=$("date-select");s.innerHTML=data.available.slice().sort().reverse().map((v)=>`<option value="${v}">${v}</option>`).join("");s.value=data.latest;s.onchange=()=>applyDate(s.value);$("date-picker-toggle").onclick=()=>{const panel=$("date-picker-panel"),open=panel.classList.toggle("hidden");$("date-picker-toggle").setAttribute("aria-expanded",String(!open));renderCalendar();};$("state-help-toggle").onclick=()=>{const rules=$("state-rules"), open=rules.classList.toggle("hidden"); $("state-help-toggle").setAttribute("aria-expanded", String(!open));};renderCalendar();applyDate(s.value);renderModuleNav();renderModule();}main();
+function main(){const urlMod=new URLSearchParams(window.location.search).get("module");if(urlMod&&MODULES[urlMod])activeModule=urlMod;const data=window.QUANT_DASHBOARD_INDEX?.market;if(!data?.latest){const n=$("load-error");n.textContent="尚未生成市场展示数据，请先运行市场模块。";n.classList.remove("hidden");return;}const s=$("date-select");s.innerHTML=data.available.slice().sort().reverse().map((v)=>`<option value="${v}">${v}</option>`).join("");s.value=data.latest;s.onchange=()=>applyDate(s.value);$("date-picker-toggle").onclick=()=>{const panel=$("date-picker-panel"),open=panel.classList.toggle("hidden");$("date-picker-toggle").setAttribute("aria-expanded",String(!open));renderCalendar();};$("state-help-toggle").onclick=()=>{const rules=$("state-rules"), open=rules.classList.toggle("hidden"); $("state-help-toggle").setAttribute("aria-expanded", String(!open));};renderCalendar();applyDate(s.value);renderModuleNav();renderModule();}main();
 
 function signalTypeLabel(value) {
   return {PULLBACK_BUY:"回踩买点",BREAKOUT_BUY:"突破买点",RETEST_BUY:"回踩确认"}[value] || value || "—";
@@ -587,3 +856,4 @@ renderModule = function () {
   $("date-control").classList.add("hidden");
   loadValuation(window.QUANT_DASHBOARD_INDEX?.valuation?.latest);
 };
+if (activeModule === "valuation") renderModule();

@@ -1,1 +1,450 @@
-.trend-sparkline { display: inline-block; width: 138px; }.trend-sparkline svg { display: block; width: 132px; height: 42px; overflow: visible; }.trend-sparkline polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }.spark-close { stroke: var(--up); stroke-width: 2 !important; }.spark-ma20 { stroke: var(--accent); }.spark-ma60 { stroke: var(--muted); stroke-dasharray: 3 2; }.trend-sparkline small { display: flex; gap: 4px; align-items: center; color: var(--muted); font-size: 10px; }.trend-sparkline small b { margin-right: 2px; color: #c8d2df; font-weight: 600; }.trend-sparkline small i { display: inline-block; width: 8px; height: 2px; }.trend-sparkline small .close { background: var(--up); }.trend-sparkline small .ma20 { background: var(--accent); }.trend-sparkline small .ma60 { background: var(--muted); }.trend-arrow.up { color: var(--up); }.trend-arrow.down { color: var(--down); }.trend-arrow.flat { color: var(--muted); }.volatility,.drawdown,.recent-volume { font-weight: 600; }.volatility small,.drawdown small,.recent-volume small { margin-left: 3px; color: var(--muted); font-size: 11px; font-weight: 400; }.volatility.high { color: var(--warn); }.volatility.medium { color: #d9c46f; }.volatility.low { color: var(--down); }.drawdown.high,.recent-volume.active { color: var(--up); }.drawdown.shallow,.recent-volume.normal { color: var(--accent); }.drawdown.medium { color: var(--warn); }.drawdown.deep,.recent-volume.contract { color: var(--down); }#index-table th { text-align: center !important; }#index-table td:not(:first-child) { text-align: center; }#index-table .return-col { width: 62px; }
+/* ==========================================================================
+   Market Indexes Deck — Frameless Telemetry-First 3x2 Matrix
+   ========================================================================== */
+
+.index-panel-head {
+  align-items: flex-end;
+  margin-bottom: 18px;
+}
+
+.section-heading h2.idx-hero-title {
+  margin: 5px 0 0;
+  width: fit-content;
+  font: 720 clamp(22px, 2vw, 26px)/1.16 var(--terminal-font);
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  filter: drop-shadow(0 0 16px rgba(77, 163, 255, 0.20));
+}
+
+@supports (background-clip: text) {
+  .section-heading h2.idx-hero-title {
+    background-image: linear-gradient(100deg, #ffffff 0%, #ebf5ff 52%, #bae0ff 84%, #8cc4ff 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+  }
+}
+
+.idx-head-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 14px;
+}
+
+.index-summary-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--muted);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.index-summary-meta b {
+  color: var(--text);
+  font-weight: 660;
+}
+
+.idx-meta-sep {
+  display: inline-block;
+  width: 1px;
+  height: 11px;
+  background: var(--line);
+}
+
+/* 3x2 Sleek Card Grid (Zero Nested Box Clutter) */
+.idx-card-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.idx-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 15px 16px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background: rgba(9, 10, 13, 0.84);
+  overflow: hidden;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.idx-card::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: rgba(255, 255, 255, 0.10);
+  pointer-events: none;
+}
+
+.idx-card.state-up {
+  border-color: rgba(242, 73, 87, 0.24);
+  background:
+    radial-gradient(280px 120px at 100% 0%, rgba(242, 73, 87, 0.08), transparent 72%),
+    rgba(9, 10, 13, 0.86);
+}
+
+.idx-card.state-up::before {
+  background: linear-gradient(90deg, #f24957, rgba(242, 73, 87, 0.24));
+}
+
+.idx-card.state-pullback::before {
+  background: linear-gradient(90deg, #f0b45a, rgba(240, 180, 90, 0.22));
+}
+
+.idx-card.state-down::before {
+  background: linear-gradient(90deg, rgba(77, 163, 255, 0.45), rgba(29, 199, 148, 0.30), transparent);
+}
+
+.idx-card:hover {
+  border-color: var(--line-strong);
+  background: rgba(14, 16, 22, 0.92);
+}
+
+.idx-card.state-up:hover {
+  border-color: rgba(242, 73, 87, 0.42);
+}
+
+/* Layer 1: Quote & Multi-Horizon Subline */
+.idx-head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.idx-head-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.idx-id {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.idx-id b {
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 680;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+
+.idx-id small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.idx-struct-txt {
+  font-size: 11px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+.idx-struct-txt.up { color: #ff8e96; }
+.idx-struct-txt.pullback { color: #f3c173; }
+.idx-struct-txt.down { color: var(--muted); }
+
+.idx-quote {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.idx-quote strong {
+  color: #ffffff;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.idx-chg {
+  font-size: 12.5px;
+  font-weight: 680;
+}
+
+.idx-chg.positive { color: var(--up); }
+.idx-chg.negative { color: var(--down); }
+
+.idx-head-sub {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11.5px;
+}
+
+.idx-sub-rets {
+  color: var(--muted);
+}
+
+.idx-sub-rets b {
+  font-weight: 640;
+}
+
+.idx-sub-rets em {
+  margin: 0 6px;
+  font-style: normal;
+  opacity: 0.45;
+}
+
+.idx-ma-flags {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.idx-ma-flags i {
+  color: rgba(255, 255, 255, 0.22);
+  font-size: 10.5px;
+  font-style: normal;
+  font-weight: 620;
+  letter-spacing: 0.02em;
+}
+
+.idx-ma-flags i.is-on {
+  color: var(--accent);
+}
+
+/* Layer 2: Frameless 2x2 Hairline Crosshair Diagnostics (Zero Boxes!) */
+.idx-diag-matrix {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.idx-diag-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px 10px 0;
+  border-bottom: 1px solid var(--line-subtle);
+  min-width: 0;
+}
+
+.idx-diag-cell:nth-child(2n) {
+  padding: 10px 0 10px 12px;
+  border-left: 1px solid var(--line-subtle);
+}
+
+.idx-diag-cell:nth-last-child(-n+2) {
+  border-bottom: 0;
+}
+
+.idx-diag-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.idx-diag-row small {
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.idx-diag-cell strong {
+  font-size: 13px;
+  font-weight: 650;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+
+/* Ultra-Thin 2.5px Luminous Gradient Bars */
+.idx-diag-bar {
+  position: relative;
+  height: 2.5px;
+  margin-top: 1px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.idx-diag-bar.has-mid::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 62.5%;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.30);
+}
+
+.idx-diag-bar.is-center::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.30);
+}
+
+.idx-diag-bar.is-center i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+}
+
+.idx-diag-bar i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+}
+
+.diag-dd-high .idx-diag-bar i { background: linear-gradient(90deg, rgba(242, 73, 87, 0.45), #f24957); }
+.diag-dd-shallow .idx-diag-bar i { background: linear-gradient(90deg, rgba(77, 163, 255, 0.45), #4da3ff); }
+.diag-dd-medium .idx-diag-bar i { background: linear-gradient(90deg, rgba(240, 180, 90, 0.40), #f0b45a); }
+.diag-dd-deep .idx-diag-bar i { background: linear-gradient(90deg, rgba(29, 199, 148, 0.40), #1dc794); }
+
+.diag-st-up .idx-diag-bar i { background: linear-gradient(90deg, rgba(242, 73, 87, 0.5), #f24957); }
+.diag-st-down .idx-diag-bar i { background: linear-gradient(90deg, #1dc794, rgba(29, 199, 148, 0.45)); }
+.diag-st-flat .idx-diag-bar i { background: var(--muted); }
+
+.diag-vol-active .idx-diag-bar i { background: linear-gradient(90deg, #f0b45a, #f24957); }
+.diag-vol-normal .idx-diag-bar i { background: linear-gradient(90deg, rgba(77, 163, 255, 0.40), #4da3ff); }
+.diag-vol-contract .idx-diag-bar i { background: linear-gradient(90deg, rgba(29, 199, 148, 0.40), #1dc794); }
+
+.diag-vt-high .idx-diag-bar i { background: linear-gradient(90deg, #f0b45a, #f24957); }
+.diag-vt-medium .idx-diag-bar i { background: linear-gradient(90deg, rgba(77, 163, 255, 0.40), #4da3ff); }
+.diag-vt-low .idx-diag-bar i { background: linear-gradient(90deg, rgba(29, 199, 148, 0.40), #1dc794); }
+
+/* Layer 3: Borderless Flush 44px Auxiliary Trend Sparkline */
+.idx-spark-strip {
+  position: relative;
+  margin-top: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line-subtle);
+  cursor: crosshair;
+}
+
+.idx-spark-strip svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.idx-hover-pill {
+  position: absolute;
+  top: 6px;
+  right: 2px;
+  padding: 2px 7px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-badge);
+  background: rgba(10, 12, 16, 0.90);
+  color: var(--text);
+  font-size: 10.5px;
+  font-weight: 560;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 110ms ease;
+  z-index: 2;
+}
+
+.idx-spark-strip.is-hovering .idx-hover-pill {
+  opacity: 1;
+}
+
+.idx-ref-line {
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 1;
+  stroke-dasharray: 2.5 2.5;
+}
+
+.idx-spark-strip.up .idx-ref-line { stroke: rgba(242, 73, 87, 0.30); }
+.idx-spark-strip.down .idx-ref-line { stroke: rgba(29, 199, 148, 0.25); }
+
+.idx-xhair {
+  stroke: rgba(255, 255, 255, 0.34);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.idx-xhair-dot {
+  fill: #090a0d;
+  stroke: #ffffff;
+  stroke-width: 1.8;
+}
+
+.idx-spark-strip polyline {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.idx-spark-strip .spark-close {
+  stroke: var(--up);
+  stroke-width: 1.65;
+}
+
+.idx-spark-strip.down .spark-close { stroke: var(--down); }
+.idx-spark-strip.pullback .spark-close { stroke: var(--warn); }
+
+.idx-spark-strip .spark-ma20 {
+  stroke: var(--accent);
+  stroke-opacity: 0.85;
+  stroke-width: 1.05;
+}
+
+.idx-spark-strip .spark-ma60 {
+  stroke: rgba(255, 255, 255, 0.32);
+  stroke-width: 0.95;
+  stroke-dasharray: 2.5 2.5;
+}
+
+.idx-spark-strip .spark-dot { fill: var(--up); }
+.idx-spark-strip.down .spark-dot { fill: var(--down); }
+.idx-spark-strip.pullback .spark-dot { fill: var(--warn); }
+
+/* Shared Semantic Label Colors */
+.trend-arrow.up { color: var(--up); }
+.trend-arrow.down { color: var(--down); }
+.trend-arrow.flat { color: var(--text-secondary); }
+
+.volatility.high { color: var(--warn); }
+.volatility.medium { color: var(--text-secondary); }
+.volatility.low { color: var(--down); }
+
+.drawdown.high,
+.recent-volume.active { color: var(--up); }
+
+.drawdown.shallow,
+.recent-volume.normal { color: var(--text-secondary); }
+
+.drawdown.medium { color: var(--warn); }
+.drawdown.deep,
+.recent-volume.contract { color: var(--down); }
+
+@media (max-width: 1180px) {
+  .idx-card-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 700px) {
+  .idx-card-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .index-panel-head {
+    align-items: flex-start;
+  }
+
+  .idx-head-meta {
+    justify-content: flex-start;
+    gap: 8px 12px;
+  }
+}

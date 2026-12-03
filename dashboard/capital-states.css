@@ -1,37 +1,37 @@
 .capital-state.tier-strong {
   border-color: #a34a56;
-  background: #4a202b;
+  background: var(--tone-positive);
   color: #ffadb2;
   font-weight: 700;
 }
 
 .capital-state.tier-positive {
   border-color: #80603a;
-  background: #402f20;
+  background: var(--tone-warning);
   color: #ffc27a;
 }
 
 .capital-state.tier-neutral {
   border-color: #3d667b;
-  background: #203442;
+  background: var(--tone-info);
   color: #9ccbe3;
 }
 
 .capital-state.tier-negative {
   border-color: #376955;
-  background: #203a31;
+  background: var(--tone-negative);
   color: #8de0ba;
 }
 
 .capital-state.tier-pending {
   border-color: #465366;
-  background: #252e3b;
-  color: #9aa8ba;
+  background: var(--surface-raised);
+  color: var(--muted);
 }
 
 .capital-state.tier-unreliable {
   border-color: #66527f;
-  background: #30263d;
+  background: var(--tone-violet);
   color: #c9afe8;
 }
 

@@ -20,6 +20,7 @@ import requests
 sys.path.insert(0, str(Path(os.path.abspath(__file__)).parents[1]))
 from scripts.data.market_data_service import MarketDataService, resolve_as_of
 from scripts.data.market_data_store import connect_db, create_schema
+from scripts.llm_api import resolve_endpoint
 from scripts.shared import PROJECT_ROOT
 from scripts.strategy_config import load_strategy_config
 from scripts.dashboard_index import update_dashboard_module
@@ -1564,11 +1565,10 @@ def call_daily_mainline_analysis(as_of: str, candidates: dict, news: dict) -> di
         return result
     if not news.get("items"):
         return daily_mainline_fallback(candidates, news, "no auditable news evidence")
-    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if not api_key:
-        return daily_mainline_fallback(candidates, news, "DEEPSEEK_API_KEY missing")
-    model = settings.get("model", "deepseek-flash")
-    base_url = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
+    endpoint = resolve_endpoint(settings.get("model", "deepseek-flash"), ROOT, task="daily_mainline")
+    if not endpoint.api_key:
+        return daily_mainline_fallback(candidates, news, f"{endpoint.key_name} missing")
+    model = endpoint.model
     block_payload = [{key: item[key] for key in ("block_id", "block_type", "block_name", "rank_1", "daily_score", "relative_strength_1", "median_return_1", "up_breadth", "volume_activity", "daily_strong_density", "qualified")} for item in candidates["blocks"]]
     for payload_item, item in zip(block_payload, candidates["blocks"]):
         payload_item["mainline_rank"] = item.get("mainline_rank")
@@ -1601,10 +1601,12 @@ def call_daily_mainline_analysis(as_of: str, candidates: dict, news: dict) -> di
     fallback_thinking = settings.get("fallback_thinking", "disabled")
     for _ in range(int(settings["llm_max_retries"])):
         try:
-            response = requests.post(
-                f"{base_url}/chat/completions", headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={"model": model, "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}], "thinking": {"type": thinking_mode}, "temperature": 0.1, "max_tokens": int(settings["llm_max_tokens"]), "response_format": {"type": "json_object"}, "stream": False}, timeout=int(settings.get("llm_timeout_seconds", 120)),
-            )
+            url, headers, body = endpoint.request_args({
+                "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+                "thinking": {"type": thinking_mode}, "temperature": 0.1,
+                "max_tokens": int(settings["llm_max_tokens"]), "response_format": {"type": "json_object"}, "stream": False,
+            })
+            response = requests.post(url, headers=headers, json=body, timeout=int(settings.get("llm_timeout_seconds", 120)))
             response.raise_for_status()
             parsed = parse_llm_json_object(completion_content(response.json()))
             if parsed.get("status") not in {"clear", "unclear"}:
@@ -1646,14 +1648,14 @@ def call_daily_mainline_analysis(as_of: str, candidates: dict, news: dict) -> di
                     "narrative_logic": logic,
                     "evidence": [{key: evidence_map[item].get(key, "") for key in
                         ("title", "date", "source", "event_date", "core_timing_basis")} for item in titles],
-                    "provider": "deepseek", "model": model, "thinking_mode": thinking_mode})
+                    "provider": endpoint.provider, "model": model, "thinking_mode": thinking_mode})
                 return result
             return {
                 "status": parsed["status"], "name": name if parsed["status"] == "clear" else "当日无清晰主线",
                 "core_event": core_event, "narrative_logic": logic,
                 "strong_blocks": [{key: value for key, value in block_map[item].items() if key != "leaders"} for item in block_ids], "strong_stocks": linked_stocks,
                 "evidence": [{key: evidence_map[item][key] for key in ("title", "date", "source", "event_date", "core_timing_basis")} for item in titles],
-                "news_status": news["status"], "provider": "deepseek", "model": model, "thinking_mode": thinking_mode,
+                "news_status": news["status"], "provider": endpoint.provider, "model": model, "thinking_mode": thinking_mode,
                 "selection_basis": "event_mainline", "catalyst_status": "verified",
                 "observation_window": "1d",
             }
@@ -1716,11 +1718,10 @@ def validate_market_analysis(analysis: str, report: dict) -> None:
 
 def call_market_llm_analysis(report: dict) -> dict:
     """Return a constrained natural-language interpretation without affecting regime logic."""
-    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if not api_key:
-        return {"status": "skipped", "reason": "DEEPSEEK_API_KEY missing", "analysis": ""}
-    model = CONFIG.get("reporting", {}).get("model", "deepseek-flash")
-    base_url = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
+    endpoint = resolve_endpoint(CONFIG.get("reporting", {}).get("model", "deepseek-flash"), ROOT)
+    if not endpoint.api_key:
+        return {"status": "skipped", "reason": f"{endpoint.key_name} missing", "analysis": ""}
+    model = endpoint.model
     system_prompt = (
         "你是A股市场环境解读助手。只根据用户提供的结构化数据，用90-150个中文字符解释当前市场表现；这是硬上限，超过150字视为失败。"
         "帮助读者理解趋势、广度、量能、波动和强弱分化。"
@@ -1740,22 +1741,17 @@ def call_market_llm_analysis(report: dict) -> dict:
     last_error = "unknown"
     for _ in range(retries):
         try:
-            response = requests.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": model,
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": json.dumps(market_llm_context(report), ensure_ascii=False)},
-                    ],
-                    "thinking": {"type": CONFIG.get("reporting", {}).get("thinking", "disabled")},
-                    "temperature": 0.2,
-                    "max_tokens": max_tokens,
-                    "stream": False,
-                },
-                timeout=60,
-            )
+            url, headers, body = endpoint.request_args({
+                "messages": [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": json.dumps(market_llm_context(report), ensure_ascii=False)},
+                ],
+                "thinking": {"type": CONFIG.get("reporting", {}).get("thinking", "disabled")},
+                "temperature": 0.2,
+                "max_tokens": max_tokens,
+                "stream": False,
+            })
+            response = requests.post(url, headers=headers, json=body, timeout=60)
             response.raise_for_status()
             content = completion_content(response.json())
             analysis, tolerant_parse = extract_market_analysis(content)
@@ -1769,12 +1765,12 @@ def call_market_llm_analysis(report: dict) -> dict:
             analysis = re.sub(r"[，；]\s*。", "。", analysis)
             if len(analysis) > 280:
                 raise ValueError("analysis with observation sentence exceeds 280 characters")
-            return {"status": "success", "provider": "deepseek", "model": model,
+            return {"status": "success", "provider": endpoint.provider, "model": model,
                 "parse_mode": "tolerant" if tolerant_parse else "json", "analysis": analysis}
         except Exception as exc:
             last_error = str(exc)[:300]
     print(f"[market_regime] LLM 分析失败（{model}，重试{retries}次）: {last_error}", file=sys.stderr)
-    return {"status": "failed", "reason": last_error, "provider": "deepseek", "model": model, "analysis": ""}
+    return {"status": "failed", "reason": last_error, "provider": endpoint.provider, "model": model, "analysis": ""}
 
 
 def build_market_context(report: dict, sectors: list[dict], stocks: list[dict], state_conn: sqlite3.Connection, as_of: str) -> dict:

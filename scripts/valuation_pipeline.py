@@ -31,6 +31,7 @@ from scripts.calc_valuation import (
 )
 from scripts.dashboard_valuation import merge_priced_independent_items
 from scripts.data.market_data_service import MarketDataService
+from scripts.llm_api import resolve_endpoint
 from scripts.shared import PROJECT_ROOT, VALUATION_INDEX_PATH, VALUATION_REPORTS_DIR, expected_trade_date
 from scripts.strategy_config import load_strategy_config
 
@@ -518,9 +519,9 @@ def select_topic_evidence(evidence, *topics):
 
 def llm_stage(stage, task, inputs, evidence, include_full_evidence=True, max_tokens=None):
     """Run one bounded research stage; evidence is full-text and topic-scoped."""
-    api_key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
-    if not api_key:
-        raise PipelineError(f"未配置 DEEPSEEK_API_KEY；{stage} 无法执行")
+    endpoint = resolve_endpoint(os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"), ROOT)
+    if not endpoint.api_key:
+        raise PipelineError(f"未配置 {endpoint.key_name}；{stage} 无法执行")
     source_ids = [item["source_id"] for item in evidence]
     prompt = (
         f"你是模型三估值的 {stage} 节点。{task}\n"
@@ -532,16 +533,14 @@ def llm_stage(stage, task, inputs, evidence, include_full_evidence=True, max_tok
         f"输入:\n{json.dumps(inputs, ensure_ascii=False)}\n"
         f"本节点{'完整专题证据' if include_full_evidence else '证据目录'}:\n{json.dumps(evidence, ensure_ascii=False)}"
     )
-    base_url = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
-    payload = json.dumps({
-        "model": os.environ.get("DEEPSEEK_MODEL", "deepseek-flash"),
+    url, headers, body = endpoint.request_args({
         "response_format": {"type": "json_object"},
         "temperature": 0.1,
         "max_tokens": int(max_tokens or os.environ.get("VALUATION_LLM_MAX_TOKENS", "16000")),
         "messages": [{"role": "system", "content": "Return valid JSON only."}, {"role": "user", "content": prompt}],
-    }).encode("utf-8")
-    req = request.Request(f"{base_url}/chat/completions", data=payload,
-                          headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"})
+    })
+    payload = json.dumps(body).encode("utf-8")
+    req = request.Request(url, data=payload, headers=headers)
     # Each node is independently auditable and retriable.  Keeping the raw
     # response is essential when a provider returns an empty/non-JSON answer:
     # a failed stage must be diagnosable without silently weakening the task.
@@ -557,6 +556,7 @@ def llm_stage(stage, task, inputs, evidence, include_full_evidence=True, max_tok
     attempts = int(os.environ.get("VALUATION_LLM_RETRIES", "2"))
     for attempt in range(1, attempts + 1):
         record = {"stage": stage, "attempt": attempt, "started_at": datetime.now().isoformat(),
+                  "provider": endpoint.provider, "model": endpoint.model,
                   "evidence_count": len(evidence), "source_ids": source_ids, "request_bytes": len(payload)}
         try:
             with request.urlopen(req, timeout=int(os.environ.get("VALUATION_LLM_TIMEOUT_SECONDS", "180"))) as response:

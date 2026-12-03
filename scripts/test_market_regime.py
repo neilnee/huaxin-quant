@@ -330,7 +330,8 @@ class DailyMainlineTests(unittest.TestCase):
         response = Mock()
         response.json.return_value = {"choices": [{"finish_reason": "stop",
             "message": {"content": json.dumps(parsed)}}]}
-        with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test"}), \
+        with tempfile.TemporaryDirectory() as root, patch.object(market_regime, "ROOT", Path(root)), \
+             patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test"}), \
              patch.object(market_regime.requests, "post", return_value=response) as post:
             result = market_regime.call_daily_mainline_analysis("2026-10-13",
                 {"blocks": [block], "stocks": stocks, "qualified_count": 1},
@@ -429,7 +430,9 @@ class DailyMainlineTests(unittest.TestCase):
         response = Mock()
         response.json.return_value = {"choices": [{"finish_reason": "stop",
             "message": {"content": json.dumps(parsed)}}]}
-        with patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test"}), patch.object(market_regime.requests, "post", return_value=response):
+        with tempfile.TemporaryDirectory() as root, patch.object(market_regime, "ROOT", Path(root)), \
+             patch.dict("os.environ", {"DEEPSEEK_API_KEY": "test"}), \
+             patch.object(market_regime.requests, "post", return_value=response):
             result = market_regime.call_daily_mainline_analysis("2026-09-17",
                 {"blocks": blocks, "stocks": stocks, "qualified_count": 2},
                 {"status": "fetched", "items": [{"title": "参考资讯"}]})

@@ -1,0 +1,12 @@
+provider = "deepseek"
+
+# Copy to llm.local.toml in the runtime workspace to select Gemini:
+# provider = "gemini"
+# model = "gemini-4-hydrogen"
+# Set GEMINI_API_KEY (or GOOGLE_API_KEY) locally. DeepSeek uses DEEPSEEK_API_KEY.
+# Gemini can also read a local key file when neither environment variable is set:
+# gemini_key_file = "~/.config/your-project/gemini-api-key"
+#
+# Optional task-specific model for the selected provider:
+# [daily_mainline]
+# model = "gemini-4-neon"

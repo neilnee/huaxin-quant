@@ -41,3 +41,4 @@ tmp_*/
 dev_logs/
 daily_research/
 # TODO.md is now tracked — requirements doc managed with the codebase
+/llm.local.toml

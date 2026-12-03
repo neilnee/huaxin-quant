@@ -3,8 +3,10 @@ let disposeCapitalEtf = () => {};
 function renderCapitalEtf(data) {
   disposeCapitalEtf();
   const root = document.getElementById("capital-etf");
+  const tabsSlot = document.getElementById("capital-etf-tabs-slot");
   document.getElementById("capital-etf-date").textContent = data?.date || "";
   root.replaceChildren();
+  if (tabsSlot) tabsSlot.replaceChildren();
 
   function add(parent, tag, text, className) {
     const node = document.createElement(tag);
@@ -60,7 +62,7 @@ function renderCapitalEtf(data) {
   const leftInset = 60;
   const rightInset = 62;
   const picked = new Map();
-  const indexTabs = add(root, "div", null, "etf-tabs");
+  const indexTabs = add(tabsSlot || root, "div", null, "etf-tabs");
   indexTabs.setAttribute("aria-label", "选择宽基指数");
   const toolbar = add(root, "div", null, "etf-toolbar");
   const metrics = add(toolbar, "div", null, "etf-metrics");
@@ -325,9 +327,10 @@ function renderCapitalEtf(data) {
 
       if (primary && segments.length) {
         const areaGrad = ctx.createLinearGradient(0, top, 0, bottom);
-        areaGrad.addColorStop(0, "rgba(77, 163, 255, 0.24)");
-        areaGrad.addColorStop(0.72, "rgba(77, 163, 255, 0.04)");
-        areaGrad.addColorStop(1, "rgba(77, 163, 255, 0.0)");
+        areaGrad.addColorStop(0, "rgba(56, 189, 248, 0.24)");
+        areaGrad.addColorStop(0.45, "rgba(139, 92, 246, 0.11)");
+        areaGrad.addColorStop(0.85, "rgba(139, 92, 246, 0.02)");
+        areaGrad.addColorStop(1, "rgba(139, 92, 246, 0.0)");
         ctx.fillStyle = areaGrad;
         for (const s of segments) {
           if (s.length < 2) continue;
@@ -340,11 +343,44 @@ function renderCapitalEtf(data) {
         }
       }
 
+      const strokePaint = primary ? (() => {
+        const g = ctx.createLinearGradient(left, 0, right, 0);
+        g.addColorStop(0, "#38bdf8");
+        g.addColorStop(0.52, "#60a5fa");
+        g.addColorStop(0.82, "#a78bfa");
+        g.addColorStop(1, "#e879f9");
+        return g;
+      })() : color;
+
+      if (primary && segments.length) {
+        ctx.save();
+        ctx.strokeStyle = strokePaint;
+        ctx.lineWidth = 5.5;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.globalAlpha = 0.26;
+        ctx.shadowColor = "rgba(139, 92, 246, 0.65)";
+        ctx.shadowBlur = 12;
+        for (const s of segments) {
+          ctx.beginPath();
+          s.forEach(([px, py], i) => {
+            if (i === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
       ctx.save();
-      ctx.strokeStyle = color;
-      ctx.lineWidth = primary ? 2.1 : 1.4;
+      ctx.strokeStyle = strokePaint;
+      ctx.lineWidth = primary ? 2.4 : 1.4;
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
+      if (primary) {
+        ctx.shadowColor = "rgba(56, 189, 248, 0.65)";
+        ctx.shadowBlur = 7;
+      }
       for (const s of segments) {
         ctx.beginPath();
         s.forEach(([px, py], i) => {
@@ -355,18 +391,34 @@ function renderCapitalEtf(data) {
       }
       ctx.restore();
 
-      ctx.fillStyle = color;
       for (const [px, py] of points) {
-        ctx.beginPath();
-        ctx.arc(px, py, primary ? 3.2 : 2.5, 0, 2 * Math.PI);
-        ctx.fill();
+        if (primary) {
+          ctx.save();
+          ctx.fillStyle = "rgba(232, 121, 249, 0.28)";
+          ctx.beginPath();
+          ctx.arc(px, py, 6.5, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.fillStyle = "#ffffff";
+          ctx.strokeStyle = "#d946ef";
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.arc(px, py, 3, 0, 2 * Math.PI);
+          ctx.fill();
+          ctx.stroke();
+          ctx.restore();
+        } else {
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(px, py, 2.5, 0, 2 * Math.PI);
+          ctx.fill();
+        }
       }
     }
 
     if (lastPrimary) {
       const [, py, val] = lastPrimary;
       ctx.save();
-      ctx.strokeStyle = "rgba(77, 163, 255, 0.30)";
+      ctx.strokeStyle = "rgba(167, 139, 250, 0.34)";
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -374,7 +426,10 @@ function renderCapitalEtf(data) {
       ctx.lineTo(right, py);
       ctx.stroke();
       ctx.restore();
-      drawAxisPill(ctx, val.toLocaleString("zh-CN", {maximumFractionDigits: 1}), left - 4, py, "#2962ff", "#ffffff", "right");
+      const pillGrad = ctx.createLinearGradient(left - 56, 0, left, 0);
+      pillGrad.addColorStop(0, "#2563eb");
+      pillGrad.addColorStop(1, "#7c3aed");
+      drawAxisPill(ctx, val.toLocaleString("zh-CN", {maximumFractionDigits: 1}), left - 4, py, pillGrad, "#ffffff", "right");
     }
     if (assetAxis && Number.isFinite(lastAssetVal)) {
       drawAxisPill(ctx, lastAssetVal.toLocaleString("zh-CN", {maximumFractionDigits: 1}), right + 4, assetAxis.y(lastAssetVal), "rgba(157, 123, 255, 0.24)", "#d6c8ff", "left");
@@ -650,7 +705,11 @@ function renderCapitalEtf(data) {
       : `${amount > 0 ? "+" : ""}${(amount / 1e8).toFixed(2)} ${unit}`;
     node.textContent = amount != null && available < expected ? `${value} · 部分` : value;
     node.title = available < expected ? `覆盖 ${available}/${expected} 个产品交易日` : "";
-    if (!secondary) node.style.color = amount > 0 ? inflowColor : amount < 0 ? outflowColor : "";
+    if (!secondary) {
+      node.classList.toggle("is-up", amount > 0);
+      node.classList.toggle("is-down", amount < 0);
+      node.style.color = amount > 0 ? inflowColor : amount < 0 ? outflowColor : "";
+    }
   }
 
   function renderDetails() {
@@ -683,10 +742,12 @@ function renderCapitalEtf(data) {
       toggle.style.setProperty("--product-color", color);
       toggle.setAttribute("aria-pressed", String(picked.has(product)));
       toggle.title = `${product.name} · ${product.code}${product.shares_date ? ` · 份额截至 ${product.shares_date}` : ""}`;
-      add(toggle, "strong", managers[product.code] || product.name);
-      add(toggle, "span", sharesText(product.shares));
-      const daily = add(toggle, "small", "当日 ", "etf-card-daily");
-      const flow = add(daily, "b");
+      const topRow = add(toggle, "div", null, "etf-card-row etf-card-top");
+      add(topRow, "strong", managers[product.code] || product.name);
+      add(topRow, "span", sharesText(product.shares), "etf-card-shares");
+      const botRow = add(toggle, "div", null, "etf-card-row etf-card-bot");
+      add(botRow, "small", "当日", "etf-card-daily");
+      const flow = add(botRow, "b");
       setFlow(flow, product.share_flows?.[1], "shares");
       flow.setAttribute("aria-label", `当日净申赎份额 ${flow.textContent}`);
     }

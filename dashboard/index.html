@@ -8,24 +8,72 @@
 </head>
 <body>
   <main class="shell">
-    <header class="page-header"><div><h1 class="brand-title">Huaxin Quant</h1><p class="brand-caption">花心量化实验室</p></div><div class="header-meta"><div id="date-control" class="date-picker"><span>报告日期</span><button id="date-picker-toggle" type="button" aria-expanded="false"></button><select id="date-select" class="hidden" aria-label="报告日期"></select><div id="date-picker-panel" class="date-picker-panel hidden"></div></div><p id="data-status" class="data-status">—</p></div></header>
+    <header class="page-header"><div><h1 class="brand-title">Huaxin Quant</h1><p class="brand-caption">花心量化实验室</p></div><div class="header-meta"><div id="date-control" class="date-picker"><span class="date-picker-label">报告日期</span><div class="date-control-group"><button id="date-prev" class="date-step-btn" type="button" title="上一交易日" aria-label="上一交易日">‹</button><button id="date-picker-toggle" class="date-toggle-btn" type="button" aria-expanded="false" aria-haspopup="dialog"></button><button id="date-next" class="date-step-btn" type="button" title="下一交易日" aria-label="下一交易日">›</button></div><select id="date-select" class="hidden" aria-label="报告日期"></select><div id="date-picker-panel" class="date-picker-panel hidden" role="dialog" aria-label="选择报告日期"></div></div><p id="data-status" class="data-status">—</p></div></header>
     <nav id="module-nav" class="module-nav" aria-label="分析模块"></nav>
     <p id="load-error" class="notice hidden"></p>
     <section id="module-placeholder" class="panel placeholder hidden"></section>
     <div id="capital-content" class="hidden">
-      <section class="panel vcp-header capital-header"><div><p class="section-label">申万二级 · 独立资金旁路</p><h2>资金观测</h2><p id="capital-meta" class="data-status">—</p></div><div id="capital-summary" class="vcp-summary"></div></section>
       <section class="panel etf-panel" aria-labelledby="capital-etf-title">
-        <div class="section-heading"><h2 id="capital-etf-title">宽基 ETF 申赎</h2><p id="capital-etf-date"></p></div>
+        <div class="section-heading etf-panel-head">
+          <div>
+            <p class="section-label etf-live-eyebrow">BROAD ETF FLOWS</p>
+            <div class="etf-title-row"><h2 id="capital-etf-title" class="etf-hero-title">宽基 ETF 申赎</h2><span id="capital-etf-date"></span></div>
+          </div>
+          <div id="capital-etf-tabs-slot"></div>
+        </div>
         <div id="capital-etf"></div>
       </section>
-      <section class="panel"><div class="section-heading"><div><p class="section-label">TURNOVER FLOW → MAIN CAPITAL</p><h2>二级行业资金候选</h2></div><p id="capital-note">最多8个；点击行业查看成交额前5只核心个股</p></div><div class="capital-layout"><div class="table-scroll"><table id="capital-sector-table"></table></div><aside id="capital-sector-detail" class="capital-detail"></aside></div></section>
-      <section class="panel capital-threshold-panel"><div class="section-heading"><div><p class="section-label">RULES &amp; THRESHOLDS</p><h2>关键指标与状态阈值</h2></div><p>以下标准由当日业务数据包发布，与实际运行配置一致</p></div><div id="capital-thresholds"></div></section>
-      <section class="panel capital-guide"><div class="section-heading"><div><p class="section-label">READING GUIDE</p><h2>资金口径</h2></div><p>资金状态与价格强弱保持独立</p></div><div class="capital-guide-grid"><article><h3>成交额流入</h3><p>通达信全量行情计算二级行业成交额占全A比例，观察近3日提升、持续性、放量股票占比和集中度；它不等于净流入。</p></article><article><h3>主力资金</h3><p>只对映射为 high/usable 的候选调用妙想；板块层不汇总融资数据，也不因成交活跃直接推断主力资金流入。</p></article><article><h3>个股验证</h3><p>每个确认行业取成交额前5只，一次查询个股主力资金与融资资金；三种状态分别呈现，不强制合成。</p></article></div></section>
+      <section id="capital-sector-panel" class="panel capital-sector-panel">
+        <div class="section-heading capital-sector-head">
+          <div>
+            <p class="section-label cap-live-eyebrow">SECTOR CAPITAL FLOW</p>
+            <h2 class="cap-hero-title">二级行业资金候选</h2>
+          </div>
+          <div class="cap-head-right">
+            <span id="capital-scan-meta" class="cap-scan-meta"></span>
+            <p id="capital-note">最多8个；点击行业查看成交额前5只核心个股</p>
+          </div>
+        </div>
+        <div class="capital-layout"><div class="table-scroll"><table id="capital-sector-table"></table></div><aside id="capital-sector-detail" class="capital-detail"></aside></div>
+      </section>
+      <details class="panel guide-drawer capital-guide-drawer">
+        <summary class="guide-drawer-summary">
+          <div>
+            <p class="section-label">RULES &amp; READING GUIDE</p>
+            <h2>关键指标阈值与资金口径说明</h2>
+          </div>
+          <span class="guide-drawer-toggle">展开参考</span>
+        </summary>
+        <div class="guide-drawer-body">
+          <div id="capital-thresholds"></div>
+          <div class="capital-guide-block">
+            <p class="sec-sub-title">资金口径说明 <span>资金状态与价格强弱保持独立</span></p>
+            <div class="capital-guide-grid"><article><h3>成交额流入</h3><p>通达信全量行情计算二级行业成交额占全A比例，观察近3日提升、持续性、放量股票占比和集中度；它不等于净流入。</p></article><article><h3>主力资金</h3><p>只对映射为 high/usable 的候选调用妙想；板块层不汇总融资数据，也不因成交活跃直接推断主力资金流入。</p></article><article><h3>个股验证</h3><p>每个确认行业取成交额前5只，一次查询个股主力资金与融资资金；三种状态分别呈现，不强制合成。</p></article></div>
+          </div>
+        </div>
+      </details>
     </div>
     <div id="signals-content" class="hidden"><section class="panel vcp-header"><div><p class="section-label">模型二 · 量价买点</p><h2>信号发现</h2><p class="module-subtitle">当日触发买点、次日观察计划与量价结构评分</p><p id="signals-meta" class="data-status hidden"></p></div><div id="signals-summary" class="vcp-summary"></div></section><section class="panel"><div class="section-heading"><div><p class="section-label">当日触发与次日计划</p><h2>信号列表</h2></div><p id="signals-note">—</p></div><div id="signals-filters" class="tabs"></div><div class="vcp-layout"><div class="table-scroll"><table id="signals-table"></table></div><aside id="signals-detail" class="vcp-detail"></aside></div></section></div>
     <div id="vcp-content" class="hidden">
-      <section class="panel vcp-header"><div><p class="section-label">Bloom 信号层 · 动态跟踪</p><h2>VCP 结构</h2><p class="module-subtitle">动态跟踪收缩成熟度、推进段保留与突破生命周期</p><p id="vcp-meta" class="data-status hidden"></p></div><div id="vcp-summary" class="vcp-summary"></div></section>
-      <section class="panel"><div class="section-heading"><div><p class="section-label">VCP 生命周期</p><h2>跟踪列表</h2></div><p id="vcp-filter-note">—</p></div><div id="vcp-filters" class="tabs" aria-label="VCP 生命周期筛选"></div><div class="vcp-layout vcp-tracking-layout"><div id="vcp-list-scroll" class="table-scroll vcp-list-scroll"><table id="vcp-table"></table></div><aside id="vcp-detail" class="vcp-detail"></aside></div></section>
+      <section class="panel vcp-header vcp-hero-panel">
+        <div class="vcp-hero-id">
+          <p class="section-label vcp-live-eyebrow">VCP STRUCTURE TRACKER</p>
+          <h2 class="vcp-hero-title">VCP 结构</h2>
+          <p class="module-subtitle">动态跟踪收缩成熟度、推进段保留与突破生命周期</p>
+          <p id="vcp-meta" class="data-status hidden"></p>
+        </div>
+        <div id="vcp-summary" class="vcp-summary"></div>
+      </section>
+      <section class="panel vcp-board-panel">
+        <div class="vcp-toolbar">
+          <div id="vcp-filters" class="tabs" aria-label="VCP 生命周期筛选"></div>
+          <p id="vcp-filter-note" class="vcp-filter-count">—</p>
+        </div>
+        <div class="vcp-layout vcp-tracking-layout">
+          <div id="vcp-list-scroll" class="table-scroll vcp-list-scroll"><table id="vcp-table"></table></div>
+          <aside id="vcp-detail" class="vcp-detail"></aside>
+        </div>
+      </section>
     </div>
     <div id="valuation-content" class="hidden">
       <section class="panel vcp-header"><div><p class="section-label">模型三 · 主动估值</p><h2>投研分析索引</h2><p id="valuation-meta" class="data-status"></p></div><div id="valuation-summary" class="vcp-summary"></div></section>
@@ -50,6 +98,7 @@
           <div class="state-title-row">
             <h2 id="market-state">—</h2>
             <p id="state-duration" class="state-duration">—</p>
+            <span id="state-transition" class="state-transition-badge hidden"></span>
           </div>
           <div id="risk-tags" class="tags"></div>
           <div id="state-spectrum" class="state-spectrum" aria-label="市场状态光谱"></div>
@@ -61,7 +110,6 @@
           <div class="state-brief-box">
             <p class="section-label">市场解读</p>
             <p id="state-analysis" class="state-analysis">—</p>
-            <p id="state-transition" class="state-transition hidden">—</p>
           </div>
         </div>
       </section>
@@ -106,8 +154,15 @@
         </div>
         <div class="table-scroll matrix-wrap"><table id="history-matrix"></table></div>
       </section>
-      <section class="panel market-guide">
-        <div class="section-heading"><div><p class="section-label">READING GUIDE</p><h2>指标与状态说明</h2></div><p>以下说明对应页面当前规则，仅用于理解展示结果</p></div>
+      <details class="panel guide-drawer market-guide">
+        <summary class="guide-drawer-summary">
+          <div>
+            <p class="section-label">READING GUIDE</p>
+            <h2>指标与状态说明</h2>
+          </div>
+          <span class="guide-drawer-toggle">展开参考</span>
+        </summary>
+        <div class="guide-drawer-body">
         <div class="market-guide-grid">
           <article><h3>阶段位置</h3><p>按收盘价距离近 60 日最高价划分。</p><dl><div><dt>60日新高</dt><dd>距离 ≥ −0.005%</dd></div><div><dt>浅回撤</dt><dd>−5% 至 −0.005%</dd></div><div><dt>中度回撤</dt><dd>−15% 至 −5%</dd></div><div><dt>深度回撤</dt><dd>距离 &lt; −15%</dd></div></dl></article>
           <article><h3>近期量能</h3><p>5 日平均成交量 ÷ 20 日平均成交量。</p><dl><div><dt>活跃</dt><dd>≥ 1.15x，近期明显放量</dd></div><div><dt>常态</dt><dd>≥ 0.90x 且 &lt; 1.15x</dd></div><div><dt>收缩</dt><dd>&lt; 0.90x，近期成交降温</dd></div></dl></article>
@@ -126,7 +181,8 @@
           <div><span class="sector-state pulse">短线脉冲</span><p>5日排名进入类型内前10%，但20日排名尚未进入前15%；只作附加提醒，不改变阶段等级。</p></div>
           <div><span class="sector-state building">数据积累 / 回填数据</span><p>历史不足或使用当前成分快照回填时，不输出正式阶段趋势，也不参与策略放行。</p></div>
         </div></div>
-      </section>
+        </div>
+      </details>
     </div>
   </main>
   <script src="data/index.js"></script><script src="data/valuation/catalog.js"></script><script src="data/valuation_progress.js"></script><script src="capital-etf.js"></script><script src="app.js"></script>

@@ -30,9 +30,9 @@
 }
 
 .capital-state.tier-unreliable {
-  border-color: #66527f;
-  background: var(--tone-violet);
-  color: #c9afe8;
+  border-color: var(--line-subtle);
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--muted);
 }
 
 .capital-state-rule-table td:first-child {

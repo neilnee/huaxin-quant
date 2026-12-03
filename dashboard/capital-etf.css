@@ -4,16 +4,76 @@
   --etf-outflow: var(--down);
   --etf-muted: var(--muted);
   --etf-border: var(--line);
+  position: relative;
+  overflow: clip;
+  background:
+    radial-gradient(540px 260px at 0% 0%, rgba(77, 163, 255, 0.11), transparent 68%),
+    var(--panel);
 }
 
-.etf-panel > .section-heading {
+.etf-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 2px;
+  background: linear-gradient(90deg, #3b82f6 0%, #8b5cf6 46%, transparent 84%);
+  pointer-events: none;
+}
+
+.etf-panel > * {
+  position: relative;
+  z-index: 1;
+}
+
+.etf-panel-head {
+  align-items: flex-end;
   margin-bottom: 18px;
+}
+
+.etf-live-eyebrow {
+  display: inline-flex;
   align-items: center;
+  gap: 8px;
+}
+
+.etf-live-eyebrow::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(77, 163, 255, 0.85);
+  flex-shrink: 0;
+}
+
+.etf-title-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  margin-top: 5px;
+}
+
+.section-heading h2.etf-hero-title {
+  margin: 0;
+  width: fit-content;
+  font: 720 clamp(22px, 2vw, 26px)/1.16 var(--terminal-font);
+  letter-spacing: -0.03em;
+  color: #ffffff;
+  filter: drop-shadow(0 0 16px rgba(77, 163, 255, 0.22));
+}
+
+@supports (background-clip: text) {
+  .section-heading h2.etf-hero-title {
+    background-image: linear-gradient(100deg, #ffffff 0%, #eaf4ff 52%, #bae0ff 84%, #8cc4ff 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+  }
 }
 
 #capital-etf-date {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -60,7 +120,7 @@
 .etf-panel button:disabled { opacity: 0.55; cursor: default; }
 
 .etf-tabs button {
-  padding: 6px 13px;
+  padding: 5px 12px;
   font-weight: 560;
 }
 
@@ -81,55 +141,105 @@
   gap: 10px 18px;
 }
 
-.etf-toolbar { padding: 16px 0 12px; }
+.etf-toolbar { padding: 0 0 14px; }
 
+/* Seamless 5-Column Sci-Fi Hairline KPI Ribbon */
 .etf-metrics {
+  position: relative;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 10px;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  background:
+    radial-gradient(360px 140px at 0% 0%, rgba(56, 189, 248, 0.11), transparent 74%),
+    radial-gradient(340px 140px at 100% 0%, rgba(139, 92, 246, 0.08), transparent 74%),
+    #08090c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  overflow: hidden;
 }
 
 .etf-metric {
   position: relative;
   min-width: 0;
-  padding: 12px 14px 13px;
-  background: var(--chart-bg);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-card);
+  padding: 13px 16px;
+  border: 0;
+  border-right: 1px solid var(--line-subtle);
+  border-radius: 0;
+  background: transparent;
 }
 
+.etf-metric:last-child { border-right: 0; }
+
 .etf-metric-shares {
-  background:
-    radial-gradient(240px 120px at 0% 0%, rgba(77, 163, 255, 0.10), transparent 72%),
-    var(--chart-bg);
-  border-color: rgba(77, 163, 255, 0.22);
+  background: radial-gradient(240px 120px at 0% 0%, rgba(56, 189, 248, 0.10), transparent 78%);
 }
 
 .etf-metric span {
   display: block;
   color: var(--muted);
-  font-size: var(--size-label);
-  margin-bottom: 4px;
+  font-size: 11px;
+  font-weight: 560;
+  letter-spacing: 0.03em;
+  margin-bottom: 5px;
 }
 
 .etf-metric strong {
-  font-size: clamp(14px, 1.55vw, 20px);
-  letter-spacing: -0.02em;
+  display: block;
+  width: fit-content;
+  font-size: clamp(16px, 1.7vw, 22px);
+  font-weight: 740;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
 
-.etf-metric-shares strong { color: var(--text); }
+.etf-metric-shares strong {
+  color: #ffffff;
+  filter: drop-shadow(0 0 14px rgba(56, 189, 248, 0.28));
+}
+
+.etf-metric strong.is-up {
+  filter: drop-shadow(0 0 14px rgba(242, 73, 87, 0.28));
+}
+
+.etf-metric strong.is-down {
+  filter: drop-shadow(0 0 14px rgba(29, 199, 148, 0.24));
+}
+
+@supports (background-clip: text) {
+  .etf-metric-shares strong {
+    background-image: linear-gradient(100deg, #ffffff 0%, #e0f2fe 52%, #7dd3fc 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent !important;
+  }
+
+  .etf-metric strong.is-up {
+    background-image: linear-gradient(100deg, #fff1f2 0%, #ff8590 54%, #f24957 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent !important;
+  }
+
+  .etf-metric strong.is-down {
+    background-image: linear-gradient(100deg, #ecfdf5 0%, #6ee7c0 54%, #1dc794 100%);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent !important;
+  }
+}
 
 .etf-metric-secondary {
   display: block;
   margin-top: 4px;
   color: var(--muted);
-  font-size: var(--size-label);
+  font-size: 11.5px;
   font-weight: 450;
   font-variant-numeric: tabular-nums;
 }
 
-.etf-chart-controls { padding: 2px 0 10px; }
+.etf-chart-controls { padding: 0 0 10px; }
 .etf-chart-controls small,
 .etf-caption { color: var(--muted); font-size: var(--size-label); }
 
@@ -156,7 +266,7 @@
 .etf-chart,
 .etf-navigator {
   position: relative;
-  background: var(--chart-bg);
+  background: #08090c;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   overflow: hidden;
@@ -165,7 +275,7 @@
 .etf-chart canvas,
 .etf-navigator canvas { display: block; width: 100%; }
 
-.etf-chart canvas { height: clamp(260px, 34vw, 400px); }
+.etf-chart canvas { height: clamp(260px, 34vw, 390px); }
 
 .etf-flow-heading {
   display: flex;
@@ -178,7 +288,7 @@
 
 .etf-flow-heading strong {
   color: var(--text);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 620;
 }
 
@@ -197,14 +307,14 @@
 
 .etf-key-in { color: var(--up); }
 .etf-key-out { color: var(--down); }
-.etf-flow-chart canvas { height: 132px; }
+.etf-flow-chart canvas { height: 128px; }
 
 .etf-navigator {
   height: 36px;
   margin: 12px 0 0;
   touch-action: none;
   cursor: ew-resize;
-  background: var(--chart-bg);
+  background: #08090c;
   border-radius: var(--radius-card);
   overflow: visible;
 }
@@ -239,7 +349,7 @@
   inset-block: 0;
   background: rgba(77, 163, 255, 0.11);
   box-shadow: inset 0 0 0 1px rgba(77, 163, 255, 0.45);
-  border-radius: 6px;
+  border-radius: 5px;
   cursor: grab;
 }
 
@@ -265,7 +375,7 @@
   height: 18px;
   margin: auto;
   border: 1px solid rgba(255, 255, 255, 0.42);
-  border-radius: 4px;
+  border-radius: 3px;
   background: #232733;
 }
 
@@ -300,7 +410,7 @@
   background: var(--surface-raised);
   color: var(--text);
   border: 1px solid var(--line-strong);
-  border-radius: 7px;
+  border-radius: 6px;
   padding: 5px 9px;
   white-space: nowrap;
   pointer-events: none;
@@ -319,9 +429,9 @@
   max-width: calc(100% - 136px);
   padding: 5px 10px;
   color: var(--text);
-  background: rgba(14, 16, 20, 0.86);
+  background: rgba(10, 12, 16, 0.88);
   border: 1px solid var(--line-strong);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   font: 550 11.5px/1.4 var(--terminal-font);
@@ -330,59 +440,106 @@
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
 }
 
+/* Full-Width Tracked ETF Strip (Subtle Color Dot instead of Loud Rainbow Top Bars) */
 .etf-products {
-  margin-top: 18px;
-  border-top: 1px solid var(--line);
+  margin-top: 16px;
+  border-top: 1px solid var(--line-subtle);
   padding-top: 14px;
 }
 
 .etf-products h3 {
   margin: 0 0 10px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 650;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
 }
 
 .etf-product-cards {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(158px, 1fr));
   gap: 8px;
-  overflow-x: auto;
-  padding: 2px 2px 8px;
-  scrollbar-width: thin;
 }
 
 .etf-panel button.etf-product-card {
-  flex: 1 0 112px;
-  max-width: 168px;
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   text-align: left;
-  padding: 10px 11px;
+  padding: 8px 11px;
   border: 1px solid var(--line);
-  border-top: 2px solid var(--product-color);
-  border-radius: var(--radius-card);
-  background: var(--chart-bg);
+  border-radius: var(--radius-control);
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.025) 0%, transparent 55%),
+    #08090c;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
   font-variant-numeric: tabular-nums;
 }
 
 .etf-panel button.etf-product-card:hover {
-  background: var(--surface);
+  background:
+    radial-gradient(140px 60px at 0% 0%, color-mix(in srgb, var(--product-color) 14%, transparent), transparent 80%),
+    var(--surface);
   border-color: var(--line-strong);
-  border-top-color: var(--product-color);
 }
 
 .etf-panel button.etf-product-card[aria-pressed="true"] {
-  border-color: var(--product-color);
-  background: var(--surface-raised);
+  border-color: color-mix(in srgb, var(--product-color) 70%, transparent);
+  background:
+    radial-gradient(160px 70px at 0% 0%, color-mix(in srgb, var(--product-color) 18%, transparent), transparent 80%),
+    var(--surface-raised);
+  box-shadow: inset 2px 0 0 var(--product-color);
 }
 
-.etf-product-card strong,
-.etf-product-card span,
-.etf-product-card small { display: block; white-space: nowrap; }
+.etf-card-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
 
-.etf-product-card strong { color: var(--product-color); font-size: 13px; font-weight: 640; }
-.etf-product-card span { color: var(--text); margin-top: 4px; font-size: 12px; }
-.etf-product-card small { font-size: 11.5px; margin-top: 2px; }
-.etf-card-daily { color: var(--muted); }
+.etf-product-card strong {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.etf-product-card strong::before {
+  content: "";
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 50%;
+  background: var(--product-color);
+  box-shadow: 0 0 7px var(--product-color);
+  flex-shrink: 0;
+}
+
+.etf-card-shares {
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.etf-card-daily {
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.etf-card-bot b {
+  font-size: 11.5px;
+  font-weight: 650;
+  white-space: nowrap;
+}
 
 .etf-product-strip {
   display: grid;
@@ -394,7 +551,7 @@
   border: 1px solid var(--line);
   border-left: 2.5px solid var(--product-color);
   border-radius: var(--radius-card);
-  background: var(--chart-bg);
+  background: #08090c;
   font-size: var(--size-label);
   font-variant-numeric: tabular-nums;
 }
@@ -403,8 +560,10 @@
 .etf-product-strip strong { color: var(--product-color); white-space: nowrap; }
 .etf-product-strip span { display: block; color: var(--muted); font-size: 11.5px; margin-bottom: 2px; }
 
-@media (max-width: 920px) {
+@media (max-width: 960px) {
+  .etf-panel-head { align-items: flex-start; }
   .etf-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .etf-metric { border-bottom: 1px solid var(--line-subtle); }
 }
 
 @media (max-width: 680px) {
@@ -414,18 +573,8 @@
 @media (max-width: 580px) {
   .etf-tabs { gap: 2px; }
   .etf-tabs button { padding-inline: 8px; }
-  .etf-metrics { gap: 6px; }
-  .etf-metric { padding: 9px 10px; }
-  .etf-metric strong { font-size: var(--size-table); overflow-wrap: anywhere; }
+  .etf-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .etf-metric { padding: 10px 11px; }
+  .etf-metric strong { font-size: 14px; overflow-wrap: anywhere; }
   .etf-caption { font-size: var(--size-label); }
-}
-
-#capital-content .capital-header h2 {
-  font-size: 24px;
-  letter-spacing: -0.03em;
-}
-
-#capital-content .capital-threshold-panel,
-#capital-content .capital-guide {
-  background: var(--panel);
 }

@@ -6,8 +6,58 @@ const BACKTEST_STRUCTURE_PAGE_SIZE=20;
 const $ = (id) => document.getElementById(id), pct = (v, d = 2) => v == null ? "—" : `${Number(v).toFixed(d)}%`, cls = (v) => v > 0 ? "positive" : v < 0 ? "negative" : "";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
 const monthPath = (date) => `20${date.slice(0,4)}`;
-function applyDate(date) { const s=$("date-select"); s.value=date; $("date-picker-toggle").textContent=`20${date.slice(0,2)}-${date.slice(2,4)}-${date.slice(4,6)}`; load(date); if(activeModule==="vcp")loadVcp(date); if(activeModule==="signals")loadSignals(date); renderCalendar(); }
-function renderCalendar() { const dates=[...$("date-select").options].map((option)=>option.value), selected=$("date-select").value; if(!calendarMonth)calendarMonth=`20${selected.slice(0,4)}`; const [year,month]=calendarMonth.match(/\d{4}/g)?[Number(calendarMonth.slice(0,4)),Number(calendarMonth.slice(4,6))]:[2026,1], first=new Date(year,month-1,1), days=new Date(year,month,0).getDate(), offset=(first.getDay()+6)%7, available=new Set(dates); const cells=["一","二","三","四","五","六","日"].map((v)=>`<span class="calendar-week">${v}</span>`); for(let i=0;i<offset;i++)cells.push("<span></span>"); for(let day=1;day<=days;day++){const date=`${String(year).slice(2)}${String(month).padStart(2,"0")}${String(day).padStart(2,"0")}`, enabled=available.has(date); cells.push(`<button class="calendar-day ${enabled?"available":""} ${date===selected?"selected":""}" data-date="${date}" ${enabled?"":"disabled"}>${day}</button>`);} $("date-picker-panel").innerHTML=`<div class="calendar-head"><button type="button" data-shift="-1">‹</button><b>${year}年${month}月</b><button type="button" data-shift="1">›</button></div><div class="calendar-grid">${cells.join("")}</div>`; $("date-picker-panel").querySelectorAll("[data-date]").forEach((button)=>button.onclick=()=>{applyDate(button.dataset.date);$("date-picker-panel").classList.add("hidden");$("date-picker-toggle").setAttribute("aria-expanded","false");}); $("date-picker-panel").querySelectorAll("[data-shift]").forEach((button)=>button.onclick=()=>{const d=new Date(year,month-1+Number(button.dataset.shift),1);calendarMonth=`${d.getFullYear()}${String(d.getMonth()+1).padStart(2,"0")}`;renderCalendar();}); }
+const DATE_ICON_SVG = '<svg class="date-cal-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3.2" width="12" height="10.8" rx="2" stroke="currentColor" stroke-width="1.35"/><path d="M5 1.8v2.6M11 1.8v2.6M2.4 6.6h11.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
+const DATE_CHEVRON_SVG = '<svg class="date-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+function formatReportDate(date) { return date && date.length === 6 ? `20${date.slice(0,2)}-${date.slice(2,4)}-${date.slice(4,6)}` : String(date || "—"); }
+function closeDatePicker() { const panel = $("date-picker-panel"); if (!panel) return; panel.classList.add("hidden"); $("date-picker-toggle")?.setAttribute("aria-expanded", "false"); }
+function syncDateNavButtons() {
+  const s = $("date-select"), prev = $("date-prev"), next = $("date-next");
+  if (!s || !prev || !next) return;
+  const dates = [...s.options].map((o) => o.value); // sorted newest -> oldest
+  const idx = dates.indexOf(s.value);
+  prev.disabled = idx < 0 || idx >= dates.length - 1;
+  next.disabled = idx <= 0;
+}
+function stepDate(delta) {
+  const s = $("date-select");
+  if (!s) return;
+  const dates = [...s.options].map((o) => o.value); // newest (0) -> oldest (n-1)
+  const idx = dates.indexOf(s.value);
+  const nextIdx = idx - delta; // delta=-1 -> older (idx+1), delta=+1 -> newer (idx-1)
+  if (idx >= 0 && nextIdx >= 0 && nextIdx < dates.length) applyDate(dates[nextIdx]);
+}
+function applyDate(date) {
+  const s = $("date-select");
+  s.value = date;
+  calendarMonth = `20${date.slice(0,4)}`;
+  const toggle = $("date-picker-toggle");
+  if (toggle) toggle.innerHTML = `${DATE_ICON_SVG}<span class="date-toggle-text">${esc(formatReportDate(date))}</span>${DATE_CHEVRON_SVG}`;
+  syncDateNavButtons();
+  load(date);
+  if (activeModule === "capital") loadCapital(date);
+  if (activeModule === "vcp") loadVcp(date);
+  if (activeModule === "signals") loadSignals(date);
+  if (activeModule === "backtest") loadBacktest(date);
+  renderCalendar();
+}
+function renderCalendar() {
+  const dates = [...$("date-select").options].map((option) => option.value), selected = $("date-select").value, latest = dates[0] || selected;
+  if (!calendarMonth) calendarMonth = `20${selected.slice(0,4)}`;
+  const [year, month] = calendarMonth.match(/\d{4}/g) ? [Number(calendarMonth.slice(0,4)), Number(calendarMonth.slice(4,6))] : [2026, 1];
+  const first = new Date(year, month - 1, 1), days = new Date(year, month, 0).getDate(), offset = (first.getDay() + 6) % 7, available = new Set(dates);
+  const cells = ["一","二","三","四","五","六","日"].map((v) => `<span class="calendar-week">${v}</span>`);
+  for (let i = 0; i < offset; i++) cells.push('<span class="calendar-pad"></span>');
+  for (let day = 1; day <= days; day++) {
+    const date = `${String(year).slice(2)}${String(month).padStart(2,"0")}${String(day).padStart(2,"0")}`, enabled = available.has(date), isLatest = date === latest;
+    cells.push(`<button class="calendar-day ${enabled ? "available" : ""} ${date === selected ? "selected" : ""} ${isLatest ? "is-latest" : ""}" data-date="${date}" ${enabled ? "" : "disabled"} title="${enabled ? formatReportDate(date) : "非交易日或暂无数据"}">${day}</button>`);
+  }
+  const panel = $("date-picker-panel");
+  panel.innerHTML = `<div class="calendar-head"><button type="button" data-shift="-1" aria-label="上个月">‹</button><b>${year}年 ${String(month).padStart(2,"0")}月</b><button type="button" data-shift="1" aria-label="下个月">›</button></div><div class="calendar-grid">${cells.join("")}</div><div class="calendar-foot"><span>共 ${dates.length} 交易日</span><button type="button" class="calendar-latest-btn" data-jump-latest ${selected === latest ? "disabled" : ""}>回到最新</button></div>`;
+  panel.querySelectorAll("[data-date]").forEach((button) => button.onclick = () => { applyDate(button.dataset.date); closeDatePicker(); });
+  panel.querySelectorAll("[data-shift]").forEach((button) => button.onclick = (ev) => { ev.stopPropagation(); const d = new Date(year, month - 1 + Number(button.dataset.shift), 1); calendarMonth = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`; renderCalendar(); });
+  const latestBtn = panel.querySelector("[data-jump-latest]");
+  if (latestBtn) latestBtn.onclick = () => { applyDate(latest); closeDatePicker(); };
+}
 
 function renderModuleNav() { $("module-nav").innerHTML = Object.entries(MODULES).map(([key, label]) => `<button class="${key === activeModule ? "active" : ""}" data-module="${key}">${label}</button>`).join(""); $("module-nav").querySelectorAll("button").forEach((b) => b.onclick = () => { activeModule = b.dataset.module; renderModuleNav(); renderModule(); }); }
 function renderModule() { const market = $("market-content"), capital = $("capital-content"), vcp = $("vcp-content"), signals=$("signals-content"), backtest=$("backtest-content"), placeholder = $("module-placeholder"), date = $("date-control"); market.classList.add("hidden");capital.classList.add("hidden");vcp.classList.add("hidden");signals.classList.add("hidden");backtest.classList.add("hidden"); placeholder.classList.add("hidden"); date.classList.add("hidden"); if (activeModule === "market") { market.classList.remove("hidden"); date.classList.remove("hidden"); return; } if (activeModule === "capital") { capital.classList.remove("hidden"); date.classList.remove("hidden"); loadCapital($("date-select").value); return; } if (activeModule === "vcp") { vcp.classList.remove("hidden"); date.classList.remove("hidden"); loadVcp($("date-select").value); return; } if(activeModule==="signals"){signals.classList.remove("hidden");date.classList.remove("hidden");loadSignals($("date-select").value);return;} if(activeModule==="backtest"){backtest.classList.remove("hidden");date.classList.remove("hidden");loadBacktest($("date-select").value);return;} placeholder.innerHTML = `<p class="section-label">${MODULES[activeModule]}</p><h2>模块尚未发布展示数据</h2><p>后续该模块将通过 <code>dashboard/data/</code> 发布独立数据包，由本面板只读展示。</p>`; placeholder.classList.remove("hidden"); }
@@ -22,8 +72,7 @@ async function loadCapital(date) {
     renderCapitalEtf(capitalContext.etf);
   } catch (error) {
     if ($("date-select").value !== date) return;
-    $("capital-meta").textContent = "当前日期尚未发布资金观测数据";
-    $("capital-summary").innerHTML = "";
+    if ($("capital-scan-meta")) $("capital-scan-meta").textContent = "当前日期尚未发布资金观测数据";
     $("capital-sector-table").innerHTML = "";
     $("capital-sector-detail").innerHTML = `<p class="muted">${esc(error.message)}</p>`;
     renderCapitalEtf();
@@ -47,8 +96,51 @@ function renderCapitalThresholds(){
   const stateHtml=`<section class="capital-threshold-group"><h3>状态判定阈值</h3><div class="capital-threshold-levels">${levels.map(level=>`<section class="capital-threshold-level"><div class="capital-threshold-level-head"><h4>${level.title}</h4><p>${level.note}</p></div><div class="capital-state-rule-grid">${level.scopes.map(scope=>stateTable(scope,stateRules.filter(row=>row.scope===scope))).join("")}</div></section>`).join("")}</div></section>`;
   $("capital-thresholds").innerHTML=stateHtml+simpleTable("候选准入标准",rules.entry_rules||[])+simpleTable("成交额流入评分组成",rules.score_rules||[]);
 }
-function renderCapital(){const meta=capitalContext.meta||{},summary=capitalContext.summary||{},rows=capitalContext.sectors||[],candidateLimit=summary.candidate_limit||8;$("capital-meta").textContent=`数据日 ${meta.trade_date||"—"} · 通达信二级行业全量扫描 · 妙想 ${meta.requests_used||0}/${meta.request_budget||0} 次 · ${meta.fetch_enabled?"允许补数":"仅缓存模式"}`;$("capital-summary").innerHTML=[["二级行业",summary.industry_count||0],["通过门槛",summary.eligible_count||0],["展示候选",summary.candidate_count||0],["主力资金确认",summary.main_confirmed_count||0]].map(([label,value])=>`<div><span>${label}</span><b>${value}</b></div>`).join("");if(!rows.some(row=>row.sw_code===capitalSelectedCode))capitalSelectedCode=rows[0]?.sw_code;$("capital-note").textContent=`显示 ${rows.length}/${candidateLimit} 个候选；成交额流入与主力资金分别呈现`;$("capital-sector-table").innerHTML=`<thead><tr><th>排名</th><th>申万二级</th><th>成交额流入</th><th>3日份额提升</th><th>主力资金</th></tr></thead><tbody>${rows.map(row=>`<tr class="${row.sw_code===capitalSelectedCode?"selected":""}" data-code="${esc(row.sw_code)}"><td>${row.rank}</td><td><b>${esc(row.sw_name)}</b><br><span class="muted">${esc(row.sw_code)}</span></td><td>${capitalState(row.turnover_state,"turnover")}</td><td class="${cls(row.share_lift_3d)}">${capitalPct(row.share_lift_3d)}</td><td>${capitalState(row.main_order?.state,"main")}</td></tr>`).join("")||"<tr><td colspan='5' class='muted'>当日没有行业通过成交额流入门槛</td></tr>"}</tbody>`;$("capital-sector-table").querySelectorAll("[data-code]").forEach(tr=>tr.onclick=()=>{capitalSelectedCode=tr.dataset.code;renderCapital();});renderCapitalDetail(rows.find(row=>row.sw_code===capitalSelectedCode));renderCapitalThresholds();}
-function renderCapitalDetail(row){if(!row){$("capital-sector-detail").innerHTML="<p class='muted'>当日没有成交额流入候选</p>";return;}const stocks=row.top_stocks||[],mapping=row.mapping||{},metric=(label,value,klass="")=>`<div><span>${label}</span><b class="${klass}">${value}</b></div>`;$("capital-sector-detail").innerHTML=`<div class="capital-detail-head"><div><p class="section-label">板块资金详情</p><h3>${esc(row.sw_name)} <span class="muted">${esc(row.sw_code)}</span></h3></div>${capitalState(row.main_order?.state,"main")}</div><div class="capital-metrics">${metric("流入评分",Number(row.migration_score||0).toFixed(1))}${metric("全A成交额占比",capitalPct(row.market_share))}${metric("3日份额提升",capitalPct(row.share_lift_3d),cls(row.share_lift_3d))}${metric("流入持续天数",`${row.persistence_days||0}/3日`)}${metric("放量股票占比",capitalPct(row.breadth))}${metric("第一大成交股占比",capitalPct(row.top1_concentration))}${metric("主力净流入率（3日）",capitalPct(row.main_order?.mean_3d_ratio),cls(row.main_order?.mean_3d_ratio))}${metric("主力流入天数（5日）",`${row.main_order?.positive_days_5d||0}/5日`)}${metric("映射质量",esc(mapping.quality||"—"))}${metric("个股验证",capitalStockCheckReason(row.stock_check_reason))}</div><p class="detail-heading">成交额前5只核心个股</p><div class="table-scroll"><table class="capital-stock-table"><thead><tr><th>股票</th><th>成交额</th><th>板块成交占比</th><th>成交额/20日中位数</th><th>成交活跃度</th><th>主力资金</th><th>融资资金</th></tr></thead><tbody>${stocks.map(stock=>`<tr><td class="capital-stock-name"><b>${esc(stock.name)}</b><small>${esc(stock.code)}</small></td><td>${capitalAmount(stock.amount)}</td><td>${capitalPct(stock.sector_amount_share)}</td><td>${stock.amount_ratio_20d==null?"—":`${Number(stock.amount_ratio_20d).toFixed(2)}x`}</td><td>${capitalState(stock.turnover_state,"turnover")}</td><td>${capitalState(stock.main_order_state,"main")}</td><td>${capitalState(stock.margin_state,"margin")}</td></tr>`).join("")||"<tr><td colspan='7' class='muted'>暂无有效成分股</td></tr>"}</tbody></table></div><p class="capital-detail-meta">主力资金数据日 ${esc(row.main_order?.data_date||"待补")} · 个股融资资金保留实际数据日 · 本页不使用价格涨跌参与判断</p>`;}
+function renderCapital() {
+  const meta = capitalContext.meta || {}, summary = capitalContext.summary || {}, rows = capitalContext.sectors || [], candidateLimit = summary.candidate_limit || 8;
+  const scanEl = $("capital-scan-meta");
+  if (scanEl) {
+    scanEl.innerHTML = `<span>扫描 <b>${summary.industry_count || 0}</b> 行业</span><i></i><span>达标 <b>${summary.eligible_count || 0}</b></span><i></i><span>主力确认 <b>${summary.main_confirmed_count || 0}</b></span>`;
+    scanEl.title = `数据日 ${meta.trade_date || "—"} · 妙想 ${meta.requests_used || 0}/${meta.request_budget || 0} 次 · ${meta.fetch_enabled ? "允许补数" : "仅缓存模式"}`;
+  }
+  if (!rows.some((row) => row.sw_code === capitalSelectedCode)) capitalSelectedCode = rows[0]?.sw_code;
+  $("capital-note").textContent = `展示 ${rows.length}/${candidateLimit} 候选`;
+  $("capital-sector-table").innerHTML = `<thead><tr><th class="cap-col-rank">排名</th><th class="cap-col-name">申万二级</th><th class="cap-col-state">成交额流入</th><th class="cap-col-lift">3日份额提升</th><th class="cap-col-state">主力资金</th></tr></thead><tbody>${rows.map((row) => `<tr class="${row.sw_code === capitalSelectedCode ? "selected" : ""}" data-code="${esc(row.sw_code)}"><td class="cap-col-rank">#${row.rank}</td><td class="cap-col-name"><b>${esc(row.sw_name)}</b><small>${esc(row.sw_code)}</small></td><td class="cap-col-state">${capitalState(row.turnover_state, "turnover")}</td><td class="cap-col-lift ${cls(row.share_lift_3d)}">${row.share_lift_3d > 0 ? "+" : ""}${capitalPct(row.share_lift_3d)}</td><td class="cap-col-state">${capitalState(row.main_order?.state, "main")}</td></tr>`).join("") || "<tr><td colspan='5' class='muted'>当日没有行业通过成交额流入门槛</td></tr>"}</tbody>`;
+  $("capital-sector-table").querySelectorAll("[data-code]").forEach((tr) => tr.onclick = () => { capitalSelectedCode = tr.dataset.code; renderCapital(); });
+  renderCapitalDetail(rows.find((row) => row.sw_code === capitalSelectedCode));
+  renderCapitalThresholds();
+}
+function renderCapitalDetail(row) {
+  if (!row) { $("capital-sector-detail").innerHTML = "<p class='muted'>当日没有成交额流入候选</p>"; return; }
+  const stocks = row.top_stocks || [], mapping = row.mapping || {};
+  const lift = row.share_lift_3d, mainRatio = row.main_order?.mean_3d_ratio;
+  const fmtSignedCapPct = (v) => v == null ? "—" : `${Number(v) > 0 ? "+" : ""}${(Number(v) * 100).toFixed(1)}%`;
+  const clampPct = (v) => Math.max(0, Math.min(100, Number(v || 0) * 100));
+  const posDays = Number(row.main_order?.positive_days_5d || 0);
+  const posDaysPct = Math.max(0, Math.min(100, (posDays / 5) * 100));
+  $("capital-sector-detail").innerHTML = `
+    <div class="cap-detail-head">
+      <div class="cap-detail-title"><h3>${esc(row.sw_name)}</h3><small>${esc(row.sw_code)}</small>${capitalState(row.main_order?.state, "main")}</div>
+      <div class="cap-detail-verify"><b>${esc(capitalStockCheckReason(row.stock_check_reason))}</b><i>·</i><span>映射 ${esc(mapping.quality || "—")}</span></div>
+    </div>
+    <div class="cap-kpi-strip">
+      <div><span>流入评分</span><b>${Number(row.migration_score || 0).toFixed(1)}</b></div>
+      <div><span>3日份额提升</span><b class="${cls(lift)}">${fmtSignedCapPct(lift)}</b></div>
+      <div><span>主力净流入(3日)</span><b class="${cls(mainRatio)}">${fmtSignedCapPct(mainRatio)}</b></div>
+      <div><span>流入持续</span><b>${row.persistence_days || 0}/3日</b></div>
+    </div>
+    <div class="cap-telemetry-row">
+      <div class="cap-tel-cell"><div><span>全A成交占比</span><b>${capitalPct(row.market_share)}</b></div></div>
+      <div class="cap-tel-cell"><div><span>放量股占比</span><b>${capitalPct(row.breadth)}</b></div><div class="sec-stat-bar warm"><i style="width:${clampPct(row.breadth)}%"></i></div></div>
+      <div class="cap-tel-cell"><div><span>Top1集中度</span><b>${capitalPct(row.top1_concentration)}</b></div><div class="sec-stat-bar blue"><i style="width:${clampPct(row.top1_concentration)}%"></i></div></div>
+      <div class="cap-tel-cell"><div><span>主力流入(5日)</span><b>${posDays}/5日</b></div><div class="sec-stat-bar warm"><i style="width:${posDaysPct}%"></i></div></div>
+    </div>
+    <div class="cap-stocks-block">
+      <p class="sec-sub-title">成交额前 5 核心个股</p>
+      <div class="table-scroll"><table class="capital-stock-table"><thead><tr><th>股票</th><th>成交额</th><th>板块占比</th><th>20日量比</th><th>成交活跃</th><th>主力资金</th><th>融资资金</th></tr></thead><tbody>${stocks.map((stock) => `<tr><td class="capital-stock-name"><b>${esc(stock.name)}</b><small>${esc(stock.code)}</small></td><td>${capitalAmount(stock.amount)}</td><td>${capitalPct(stock.sector_amount_share)}</td><td>${stock.amount_ratio_20d == null ? "—" : `${Number(stock.amount_ratio_20d).toFixed(2)}x`}</td><td>${capitalState(stock.turnover_state, "turnover")}</td><td>${capitalState(stock.main_order_state, "main")}</td><td>${capitalState(stock.margin_state, "margin")}</td></tr>`).join("") || "<tr><td colspan='7' class='muted'>暂无有效成分股</td></tr>"}</tbody></table></div>
+    </div>
+    <p class="capital-detail-meta">主力资金数据日 ${esc(row.main_order?.data_date || "待补")} · 个股融资保留实际数据日 · 本页不使用价格涨跌参与判断</p>`;
+}
 function loadSignalsContext(date){const all=window.QUANT_DASHBOARD_SIGNALS_CONTEXTS||{};if(all[date])return Promise.resolve(all[date]);return new Promise((resolve,reject)=>{const script=document.createElement("script");script.src=`data/${monthPath(date)}/signals_context_${date}.js`;script.onload=()=>{const value=(window.QUANT_DASHBOARD_SIGNALS_CONTEXTS||{})[date];script.remove();resolve(value);};script.onerror=()=>reject(new Error(`未找到 ${date} 的模型二信号数据`));document.head.appendChild(script);});}
 async function loadSignals(date){try{signalsContext=await loadSignalsContext(date);renderSignals();}catch(error){$("signals-meta").textContent="当前日期尚未发布模型二信号数据";$("signals-summary").innerHTML="";$("signals-table").innerHTML="";$("signals-detail").innerHTML=`<p class="muted">${esc(error.message)}</p>`;}}
 function renderSignals(){const s=signalsContext.summary,rows=signalsContext.signals||[],filtered=signalsFilter==="ALL"?rows:rows.filter(r=>r.signal_kind===signalsFilter);$("signals-meta").textContent=`数据日期 ${signalsContext.meta.run_date} · ${signalsContext.meta.source}`;$("signals-summary").innerHTML=[["当日触发",s.triggered],["次日计划",s.planned],["信号总数",s.total]].map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join("");$("signals-filters").innerHTML=[["ALL","全部"],["TRIGGERED","当日触发"],["PLAN","次日计划"]].map(([k,v])=>`<button class="${k===signalsFilter?"active":""}" data-kind="${k}">${v}</button>`).join("");$("signals-filters").querySelectorAll("button").forEach(b=>b.onclick=()=>{signalsFilter=b.dataset.kind;renderSignals();});$("signals-note").textContent=`显示 ${filtered.length}/${rows.length} 条`;if(!filtered.some(r=>r.code===signalsSelectedCode))signalsSelectedCode=filtered[0]?.code;$("signals-table").innerHTML=`<thead><tr><th>标的</th><th>类型</th><th>买点</th><th>质量</th><th>动作</th><th>买点分</th><th>风险</th></tr></thead><tbody>${filtered.map(r=>`<tr class="vcp-table-row ${r.code===signalsSelectedCode?"selected":""}" data-code="${esc(r.code)}"><td><b>${esc(r.name)}</b><br><span class="vcp-list-note">${esc(r.code)}</span></td><td>${r.signal_kind==="TRIGGERED"?"当日触发":"次日计划"}</td><td>${esc(r.setup_signal||"待触发")}</td><td>${esc(r.setup_quality||"—")}</td><td>${esc(r.action_hint||"—")}</td><td>${vcpNumber(r.setup_score,0)}</td><td>${esc((r.setup_risk_flags||[]).join(" · ")||"—")}</td></tr>`).join("")||"<tr><td colspan='7' class='muted'>当日没有触发或计划信号</td></tr>"}</tbody>`;$("signals-table").querySelectorAll("[data-code]").forEach(t=>t.onclick=()=>{signalsSelectedCode=t.dataset.code;renderSignals();});const r=filtered.find(x=>x.code===signalsSelectedCode);$("signals-detail").innerHTML=r?`<p class="section-label">信号详情</p><h3>${esc(r.name)} <span class="muted">${esc(r.code)}</span></h3><div class="vcp-metrics"><div class="vcp-metric"><span>结构阶段</span><b>${esc(r.structure_stage)}</b></div><div class="vcp-metric"><span>买点类型</span><b>${esc(r.setup_signal||"待触发")}</b></div><div class="vcp-metric"><span>Pivot</span><b>${vcpNumber(r.pivot_price,2)}</b></div><div class="vcp-metric"><span>失效价</span><b>${vcpNumber(r.invalid_price,2)}</b></div></div><h4>触发依据</h4><p>${esc((r.setup_reasons||[]).join("；")||r.reason||"等待计划条件满足")}</p><h4>尚缺条件 / 风险</h4><p>${esc((r.setup_misses||[]).join("；")||"—")}</p><div class="vcp-flags">${(r.setup_risk_flags||[]).concat(r.structure_risk_flags||[]).map(x=>`<span>${esc(x)}</span>`).join("")}</div>`:"<p class='muted'>请选择一条信号</p>";}
@@ -69,7 +161,7 @@ function vcpListScore(row){
 }
 function vcpImpulsePanel(row){
   const details=row.structure_score_details||{},impulse=details.impulse||{},selected=details.impulse_evidence?.selected||{};
-  const empty=message=>`<section class="vcp-impulse-panel"><h4>推进段</h4><p class="muted">${esc(message)}</p></section>`;
+  const empty=message=>`<section class="vcp-impulse-panel vcp-deck-card vcp-deck-empty"><div class="vcp-deck-head"><span class="vcp-deck-title">推进段</span><span class="vcp-deck-sub">${esc(message)}</span></div></section>`;
   if(details.strategy_version!=="model2_quant_score_v10")return empty("历史记录未保存现行推进识别明细。");
   if(details.status!=="COMPLETE")return empty("推进段数据不足，等待有效结构明细。");
   if(impulse.status==="NO_IMPULSE")return empty("当前结构未识别到合格推进段。");
@@ -87,7 +179,221 @@ function vcpImpulsePanel(row){
   const endpoint=(label,date,price)=>`<div class="vcp-impulse-anchor" title="${label}"><time>${esc(date||"—")}</time><b>${vcpNumber(price,2)}</b></div>`;
   const gain=metrics.gain_pct>0?`+${percent(metrics.gain_pct)}`:percent(metrics.gain_pct);
   const duration=selected.price?.advance_days==null?"—":`${esc(selected.price.advance_days)}个交易日`;
-  return `<section class="vcp-impulse-panel"><h4>推进段</h4><div class="vcp-impulse-body"><div class="vcp-impulse-summary"><div class="vcp-impulse-route">${endpoint("推进起点",impulse.base_date,impulse.base_close)}<span class="vcp-impulse-arrow" aria-hidden="true">→</span>${endpoint("推进终点",impulse.peak_date,impulse.peak_close)}</div><div class="vcp-impulse-change" title="推进涨幅与交易日跨度"><b>${gain}</b><small>${duration}</small></div></div><div class="vcp-impulse-facts">${metric("上涨日放量",ratio(metrics.up_volume_ratio))}${metric("涨跌日均量比",impulse.no_down_days===true?"无下跌日":ratio(metrics.up_down_volume_ratio))}${metric("最低成果保留",percent(impulse.retention_raw==null?null:impulse.retention_raw*100),"收缩最低成果保留")}${metric("当前成果保留",percent(retention.current_close_retention_pct),"当前收盘成果保留")}</div>${notes.length?`<p class="detail-meta">${esc(notes.join("；"))}</p>`:""}</div></section>`;
+  return `<section class="vcp-impulse-panel"><div class="vcp-impulse-body"><div class="vcp-impulse-summary"><div class="vcp-impulse-left"><span class="vcp-deck-title">推进段</span><div class="vcp-impulse-route">${endpoint("推进起点",impulse.base_date,impulse.base_close)}<span class="vcp-impulse-arrow" aria-hidden="true">→</span>${endpoint("推进终点",impulse.peak_date,impulse.peak_close)}</div></div><div class="vcp-impulse-change" title="推进涨幅与交易日跨度"><b>${gain}</b><small>${duration}</small></div></div><div class="vcp-impulse-facts">${metric("上涨日放量",ratio(metrics.up_volume_ratio))}${metric("涨跌日均量比",impulse.no_down_days===true?"无下跌日":ratio(metrics.up_down_volume_ratio))}${metric("最低成果保留",percent(impulse.retention_raw==null?null:impulse.retention_raw*100),"收缩最低成果保留")}${metric("当前成果保留",percent(retention.current_close_retention_pct),"当前收盘成果保留")}</div>${notes.length?`<p class="detail-meta">${esc(notes.join("；"))}</p>`:""}</div></section>`;
+}
+function vcpStructureChart(row){
+  const parseDay=(s)=>{if(!s||!/^\d{4}-\d{2}-\d{2}$/.test(String(s)))return null;const p=String(s).split("-").map(Number);return Date.UTC(p[0],p[1]-1,p[2])/86400000;};
+  const shortDay=(s)=>s&&String(s).length>=10?String(s).slice(5):String(s||"");
+  const num=(v)=>{const n=Number(v);return v==null||v===""||!Number.isFinite(n)?null:n;};
+  const details=row?.structure_score_details||{},imp=details.impulse||{},selAnchor=details.impulse_evidence?.selected?.anchor||{};
+  const hasImpulse=details.strategy_version==="model2_quant_score_v10"&&details.status==="COMPLETE"&&imp.status==="COMPLETE"&&imp.anchor_id&&imp.anchor_id===selAnchor.anchor_id&&num(imp.base_close)!=null&&num(imp.peak_close)!=null&&imp.base_date&&imp.peak_date;
+  const stdCons=(Array.isArray(row?.contractions)?row.contractions:[]).filter(c=>c&&c.start_date&&c.end_date&&(num(c.start_close??c.high_price)!=null)&&(num(c.end_close??c.low_price)!=null)).slice().sort((a,b)=>String(a.start_date).localeCompare(String(b.start_date)));
+  const exts=(Array.isArray(row?.contraction_extensions)?row.contraction_extensions:[]);
+  const microExt=exts.find(e=>e?.type==="TERMINAL_MICRO_CONTRACTION"&&e.start_date&&e.end_date&&num(e.high)!=null&&num(e.low)!=null);
+  const resetExt=exts.find(e=>e?.type==="CONFIRMED_RESET_CONTRACTION"&&e.start_date&&e.end_date);
+  const closePrice=num(row?.close);
+  const runDate=(typeof vcpContext!=="undefined"&&vcpContext?.meta?.run_date)?vcpContext.meta.run_date:(row?.structure_breakout_date||microExt?.end_date||stdCons[stdCons.length-1]?.end_date||imp.peak_date||"");
+  const pivotPrice=num(row?.tracking_scope==="POST_BREAKOUT"?(row?.structure_breakout_level??row?.pivot_price):row?.pivot_price);
+  const supportPrice=num(row?.support_price);
+  const invalidPrice=num(row?.invalid_price);
+  const nodes=[];
+  const bands=[];
+  if(hasImpulse){
+    const gain=num(imp.metrics?.gain_pct);
+    nodes.push({date:imp.base_date,price:num(imp.base_close),kind:"imp-base",label:"推进起点",detail:gain!=null?`推进涨幅 +${gain.toFixed(1)}%`:""});
+    nodes.push({date:imp.peak_date,price:num(imp.peak_close),kind:"imp-peak",label:"推进终点",gain,detail:gain!=null?`推进涨幅 +${gain.toFixed(1)}%`:""});
+  }
+  stdCons.forEach((c,i)=>{
+    const hi=num(c.start_close??c.high_price),lo=num(c.end_close??c.low_price),pb=num(c.close_pullback_pct);
+    const idx=i+1;
+    const prev=nodes[nodes.length-1];
+    if(!prev||prev.date!==c.start_date||Math.abs(prev.price-hi)>1e-4){
+      nodes.push({date:c.start_date,price:hi,kind:"con-high",round:idx,label:`第${idx}段高点`,detail:c.duration_days!=null?`持续 ${c.duration_days}日`:""});
+    }
+    nodes.push({date:c.end_date,price:lo,kind:"con-low",round:idx,pullback:pb,label:`第${idx}段低点`,detail:[pb!=null?`回撤 ${pb.toFixed(2)}%`:"",c.duration_days!=null?`${c.duration_days}日`:"",c.avg_volume!=null?`均量 ${Math.round(Number(c.avg_volume)).toLocaleString("zh-CN")}`:""].filter(Boolean).join(" · ")});
+    bands.push({startDate:c.start_date,endDate:c.end_date,kind:"standard",round:idx,pullback:pb});
+  });
+  if(microExt){
+    const lastDate=nodes[nodes.length-1]?.date||"";
+    if(!lastDate||String(microExt.end_date)>=String(lastDate)){
+      const mHi=num(microExt.high),mLo=num(microExt.low),rng=num(microExt.range_pct);
+      nodes.push({date:microExt.start_date,price:mHi,kind:"micro-high",label:"末端微缩高点",detail:rng!=null?`振幅 ${rng.toFixed(2)}%`:""});
+      nodes.push({date:microExt.end_date,price:mLo,kind:"micro-low",pullback:rng!=null?-Math.abs(rng):null,label:"末端微缩低点",detail:rng!=null?`振幅 ${rng.toFixed(2)}% · ${microExt.duration_days||2}日`:""});
+      bands.push({startDate:microExt.start_date,endDate:microExt.end_date,kind:"micro",pullback:rng!=null?-Math.abs(rng):null});
+    }
+  }
+  if(closePrice!=null&&runDate){
+    const last=nodes[nodes.length-1];
+    if(!last||String(runDate)>String(last.date)){
+      nodes.push({date:runDate,price:closePrice,kind:"current",label:"当前收盘",detail:pivotPrice!=null?`距 Pivot ${((closePrice/pivotPrice-1)*100).toFixed(2)}%`:""});
+    }else if(last){
+      last.isCurrent=true;
+      if(Math.abs(last.price-closePrice)>1e-4){
+        nodes.push({date:runDate,price:closePrice,kind:"current",label:"当前收盘",detail:pivotPrice!=null?`距 Pivot ${((closePrice/pivotPrice-1)*100).toFixed(2)}%`:""});
+      }
+    }
+  }
+  if(nodes.length<2)return "";
+  // Assign monotonic compressed X positions preserving chronological order
+  const W=720,H=234,padL=18,padR=90,padT=28,padB=26;
+  const plotW=W-padL-padR,plotH=H-padT-padB;
+  const rawSteps=[0];
+  for(let i=1;i<nodes.length;i++){
+    const d0=parseDay(nodes[i-1].date),d1=parseDay(nodes[i].date);
+    const diff=d0!=null&&d1!=null?Math.max(0,d1-d0):3;
+    const isImpLeg=nodes[i-1].kind==="imp-base"&&nodes[i].kind==="imp-peak";
+    const isBridge=nodes[i-1].kind==="imp-peak"&&nodes[i].kind==="con-high";
+    const step=diff===0?0.55:(isImpLeg?Math.max(4.5,Math.min(9.5,Math.pow(Math.max(diff,4),0.62))):isBridge?Math.max(1.8,Math.min(4.2,Math.pow(Math.max(diff,2),0.48))):Math.max(1.6,Math.min(6.2,Math.pow(Math.max(diff,1),0.66))));
+    rawSteps.push(rawSteps[i-1]+step);
+  }
+  const totalStep=Math.max(1,rawSteps[rawSteps.length-1]);
+  const xPos=(s)=>padL+10+(s/totalStep)*(plotW-22);
+  nodes.forEach((n,i)=>{n.x=xPos(rawSteps[i]);});
+  // Price Y range including key levels
+  const allPrices=nodes.map(n=>n.price);
+  if(pivotPrice!=null&&pivotPrice>0)allPrices.push(pivotPrice);
+  if(supportPrice!=null&&supportPrice>0)allPrices.push(supportPrice);
+  if(invalidPrice!=null&&invalidPrice>0)allPrices.push(invalidPrice);
+  const pMin=Math.min(...allPrices),pMax=Math.max(...allPrices),pSpan=Math.max(pMax-pMin,pMax*0.04||1);
+  const yMin=pMin-pSpan*0.20,yMax=pMax+pSpan*0.16,ySpan=yMax-yMin||1;
+  const yPos=(val)=>padT+((yMax-val)/ySpan)*plotH;
+  nodes.forEach(n=>{n.y=yPos(n.price);});
+  // Smooth clamped cubic bezier path builder (never overshoots peaks/troughs)
+  const smoothPath=(pts)=>{
+    if(pts.length<2)return "";
+    let d=`M${pts[0].x.toFixed(1)},${pts[0].y.toFixed(1)}`;
+    for(let i=0;i<pts.length-1;i++){
+      const p0=pts[i],p1=pts[i+1],dx=(p1.x-p0.x)*0.42;
+      d+=` C${(p0.x+dx).toFixed(1)},${p0.y.toFixed(1)} ${(p1.x-dx).toFixed(1)},${p1.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
+    }
+    return d;
+  };
+  const uid=`vcp-g-${String(row.code||"x").replace(/[^a-z0-9]/gi,"")}`;
+  // Split segments: impulse (0..1), optional bridge (1..2), contraction wave (rest)
+  const impPts=hasImpulse?nodes.slice(0,2):[];
+  const hasBridge=hasImpulse&&nodes.length>2&&nodes[2].kind==="con-high"&&nodes[1].date!==nodes[2].date;
+  const waveStart=hasImpulse?(hasBridge?2:1):0;
+  const wavePts=nodes.slice(waveStart);
+  const fullPath=smoothPath(nodes);
+  const baseLineY=(H-padB).toFixed(1);
+  const fullArea=`${fullPath} L${nodes[nodes.length-1].x.toFixed(1)},${baseLineY} L${nodes[0].x.toFixed(1)},${baseLineY} Z`;
+  // Shaded contraction bands
+  const bandHtml=bands.map(b=>{
+    const sNode=nodes.find(n=>n.date===b.startDate&&(b.kind==="micro"?n.kind==="micro-high":n.kind==="con-high"||n.kind==="imp-peak"));
+    const eNode=nodes.find(n=>n.date===b.endDate&&(b.kind==="micro"?n.kind==="micro-low":n.kind==="con-low"));
+    if(!sNode||!eNode)return "";
+    const x1=Math.min(sNode.x,eNode.x),w=Math.max(8,Math.abs(eNode.x-sNode.x));
+    return `<rect class="vcp-ch-band band-${b.kind}" x="${x1.toFixed(1)}" y="${padT}" width="${w.toFixed(1)}" height="${plotH}"/>`;
+  }).join("");
+  // Subtle horizontal grid lines
+  const gridHtml=[0.2,0.5,0.8].map(t=>{
+    const gy=(padT+t*plotH).toFixed(1);
+    return `<line class="vcp-ch-grid" x1="${padL}" y1="${gy}" x2="${W-padR}" y2="${gy}"/>`;
+  }).join("");
+  // Rising-lows guide line across standard contraction lows
+  const conLows=nodes.filter(n=>n.kind==="con-low");
+  let trendlineHtml="";
+  if(conLows.length>=2){
+    const firstLow=conLows[0],lastLow=conLows[conLows.length-1];
+    trendlineHtml=`<line class="vcp-ch-lowline" x1="${firstLow.x.toFixed(1)}" y1="${firstLow.y.toFixed(1)}" x2="${lastLow.x.toFixed(1)}" y2="${lastLow.y.toFixed(1)}"/>`;
+  }
+  // Key price reference lines + non-overlapping right-axis pills
+  const refDefs=[];
+  if(pivotPrice!=null&&pivotPrice>0)refDefs.push({val:pivotPrice,cls:"ref-pivot",tag:`Pivot ${pivotPrice.toFixed(2)}`,prio:1});
+  const lastNode=nodes[nodes.length-1];
+  if(lastNode)refDefs.push({val:lastNode.price,cls:"ref-close",tag:`现价 ${lastNode.price.toFixed(2)}`,prio:0,isClose:true});
+  if(supportPrice!=null&&supportPrice>0)refDefs.push({val:supportPrice,cls:"ref-support",tag:`支撑 ${supportPrice.toFixed(2)}`,prio:2});
+  if(invalidPrice!=null&&invalidPrice>0)refDefs.push({val:invalidPrice,cls:"ref-invalid",tag:`失效 ${invalidPrice.toFixed(2)}`,prio:3});
+  const refLinesHtml=refDefs.filter(r=>!r.isClose).map(r=>{
+    const ry=yPos(r.val).toFixed(1);
+    return `<line class="vcp-ch-ref ${r.cls}" x1="${padL}" y1="${ry}" x2="${W-padR}" y2="${ry}"/>`;
+  }).join("");
+  // Nudge right-axis pills so none overlap
+  const pills=refDefs.map(r=>({...r,y:Math.max(padT+8,Math.min(H-padB-8,yPos(r.val)))})).sort((a,b)=>a.y-b.y);
+  for(let i=1;i<pills.length;i++){
+    if(pills[i].y-pills[i-1].y<18)pills[i].y=pills[i-1].y+18;
+  }
+  for(let i=pills.length-1;i>=1;i--){
+    if(pills[i].y>H-padB-6)pills[i].y=H-padB-6;
+    if(pills[i].y-pills[i-1].y<18)pills[i-1].y=pills[i].y-18;
+  }
+  const pillsHtml=pills.map(p=>{
+    const pw=80,ph=17,px=W-padR+5,py=p.y-ph/2;
+    return `<g class="vcp-ch-pill ${p.cls}"><rect x="${px}" y="${py.toFixed(1)}" width="${pw}" height="${ph}" rx="4"/><text x="${px+pw/2}" y="${(p.y+3.5).toFixed(1)}" text-anchor="middle">${esc(p.tag)}</text></g>`;
+  }).join("");
+  // Impulse gain mid-label (placed cleanly above-left of the rising curve)
+  let impBadgeHtml="";
+  if(hasImpulse&&impPts.length===2){
+    const mx=impPts[0].x+(impPts[1].x-impPts[0].x)*0.42;
+    const my=impPts[0].y+(impPts[1].y-impPts[0].y)*0.42-22;
+    const g=num(imp.metrics?.gain_pct);
+    if(g!=null)impBadgeHtml=`<text class="vcp-ch-imp-gain" x="${Math.max(padL+36,mx).toFixed(1)}" y="${Math.max(padT+11,my).toFixed(1)}" text-anchor="middle">推进 +${g.toFixed(1)}%</text>`;
+  }
+  // Node dots + crisp non-overlapping annotations
+  let lastTroughLabelX=-999;
+  const nodesHtml=nodes.map((n,idx)=>{
+    const isEnd=idx===nodes.length-1;
+    let labelSvg="";
+    if(n.kind==="imp-base"){
+      labelSvg=`<text class="vcp-ch-lbl lbl-imp" x="${n.x.toFixed(1)}" y="${Math.min(H-padB-4,n.y+15).toFixed(1)}" text-anchor="middle">${n.price.toFixed(2)}</text>`;
+    }else if(n.kind==="imp-peak"){
+      labelSvg=`<text class="vcp-ch-lbl lbl-imp" x="${n.x.toFixed(1)}" y="${Math.max(padT+9,n.y-9).toFixed(1)}" text-anchor="middle">${n.price.toFixed(2)}</text>`;
+    }else if(n.kind==="con-low"){
+      const txt=`C${n.round}${n.pullback!=null?` ${n.pullback.toFixed(1)}%`:""}`;
+      const dy=n.x-lastTroughLabelX<56?24:14;
+      lastTroughLabelX=n.x;
+      labelSvg=`<text class="vcp-ch-lbl lbl-con" x="${n.x.toFixed(1)}" y="${Math.min(H-padB-3,n.y+dy).toFixed(1)}" text-anchor="middle">${esc(txt)}</text>`;
+    }else if(n.kind==="micro-low"){
+      labelSvg=`<text class="vcp-ch-lbl lbl-micro" x="${n.x.toFixed(1)}" y="${Math.min(H-padB-3,n.y+14).toFixed(1)}" text-anchor="middle">微缩${n.pullback!=null?` ${Math.abs(n.pullback).toFixed(1)}%`:""}</text>`;
+    }
+    const dot=isEnd
+      ?`<circle class="vcp-ch-halo" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="6.5"/><circle class="vcp-ch-dot dot-end" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="3.2"/>`
+      :`<circle class="vcp-ch-dot dot-${n.kind}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.kind==="con-low"||n.kind==="imp-base"||n.kind==="imp-peak"?3:2.2}"/>`;
+    const tip=`${n.date} · ${n.label} ${n.price.toFixed(2)}${n.detail?` · ${n.detail}`:""}`;
+    return `${dot}${labelSvg}<circle class="vcp-ch-hit" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="13" data-tip="${esc(tip)}" data-x="${n.x.toFixed(1)}" data-y="${n.y.toFixed(1)}"/>`;
+  }).join("");
+  // Bottom milestone date ticks (spaced >= 62px)
+  const tickCandidates=[nodes[0],...(hasImpulse?[nodes[1]]:[]),...conLows,nodes[nodes.length-1]].filter(Boolean);
+  const chosenTicks=[];
+  tickCandidates.forEach(t=>{
+    if(!chosenTicks.some(c=>Math.abs(c.x-t.x)<62))chosenTicks.push(t);
+  });
+  const ticksHtml=chosenTicks.map(t=>`<text class="vcp-ch-tick" x="${t.x.toFixed(1)}" y="${H-8}" text-anchor="middle">${esc(shortDay(t.date))}</text>`).join("");
+  const impLegSvg=impPts.length===2?`<path class="vcp-ch-line-imp-glow" d="${smoothPath(impPts)}" stroke="url(#${uid}-imp)"/><path class="vcp-ch-line-imp" d="${smoothPath(impPts)}" stroke="url(#${uid}-imp)"/>`:"";
+  const bridgeSvg=hasBridge?`<path class="vcp-ch-bridge" d="${smoothPath([nodes[1],nodes[2]])}"/>`:"";
+  const waveSvg=wavePts.length>=2?`<path class="vcp-ch-line-wave-glow" d="${smoothPath(wavePts)}" stroke="url(#${uid}-wave)"/><path class="vcp-ch-line-wave" d="${smoothPath(wavePts)}" stroke="url(#${uid}-wave)"/>`:"";
+  const legendItems=[hasImpulse?'<span><i class="lg-imp"></i>推进段</span>':"",'<span><i class="lg-wave"></i>收缩形态</span>',pivotPrice!=null&&pivotPrice>0?'<span><i class="lg-pivot"></i>Pivot</span>':""].filter(Boolean).join("");
+  const distPivot=num(row?.pivot_distance),distMa20=num(row?.distance_ma20);
+  const footItems=[
+    ["现价",closePrice!=null?closePrice.toFixed(2):"—",""],
+    ["Pivot",pivotPrice!=null&&pivotPrice>0?`${pivotPrice.toFixed(2)}${distPivot!=null?` (${distPivot>0?"+":""}${distPivot.toFixed(1)}%)`:""}`:"—","is-pivot"],
+    ["距 MA20",distMa20!=null?`${distMa20>0?"+":""}${distMa20.toFixed(1)}%`:"—",""],
+    ["支撑位",supportPrice!=null&&supportPrice>0?supportPrice.toFixed(2):"—",supportPrice!=null&&supportPrice>0?"is-support":"is-empty"],
+    ["失效位",invalidPrice!=null&&invalidPrice>0?invalidPrice.toFixed(2):"—",invalidPrice!=null&&invalidPrice>0?"is-invalid":"is-empty"],
+    ["跟踪天数",row?.days_tracked==null||row?.days_tracked===""?"—":`${esc(row.days_tracked)}日`,""],
+  ];
+  const footHtml=footItems.map(([k,v,c])=>`<div class="vcp-cf-item ${c}"><span>${k}</span><b>${esc(v)}</b></div>`).join("");
+  return `<section class="vcp-chart-panel"><div class="vcp-chart-frame"><div class="vcp-chart-hud"><span class="vcp-chart-readout" data-default="悬停节点查看价量明细">悬停节点查看价量明细</span><div class="vcp-chart-legend">${legendItems}</div></div><svg class="vcp-chart-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(row.name||"")} VCP 推进与收缩形态示意图"><defs><linearGradient id="${uid}-imp" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#22d3ee"/><stop offset="100%" stop-color="#60a5fa"/></linearGradient><linearGradient id="${uid}-wave" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#60a5fa"/><stop offset="52%" stop-color="#a78bfa"/><stop offset="100%" stop-color="#e879f9"/></linearGradient><linearGradient id="${uid}-area" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#8b5cf6" stop-opacity="0.18"/><stop offset="65%" stop-color="#38bdf8" stop-opacity="0.04"/><stop offset="100%" stop-color="#08090c" stop-opacity="0"/></linearGradient></defs>${bandHtml}${gridHtml}${refLinesHtml}${trendlineHtml}<path class="vcp-ch-area" d="${fullArea}" fill="url(#${uid}-area)"/>${impLegSvg}${bridgeSvg}${waveSvg}${impBadgeHtml}<line class="vcp-ch-xhair hidden" x1="0" y1="${padT}" x2="0" y2="${H-padB}"/><circle class="vcp-ch-xring hidden" cx="0" cy="0" r="6"/>${nodesHtml}${pillsHtml}${ticksHtml}</svg><div class="vcp-chart-foot">${footHtml}</div></div></section>`;
+}
+function bindVcpStructureChart(){
+  const panel=$("vcp-detail")?.querySelector(".vcp-chart-panel");
+  if(!panel)return;
+  const readout=panel.querySelector(".vcp-chart-readout"),xhair=panel.querySelector(".vcp-ch-xhair"),ring=panel.querySelector(".vcp-ch-xring"),legend=panel.querySelector(".vcp-chart-legend");
+  const fallback=readout?.dataset.default||"";
+  panel.querySelectorAll(".vcp-ch-hit").forEach(hit=>{
+    hit.onpointerenter=()=>{
+      const x=hit.dataset.x,y=hit.dataset.y;
+      if(xhair){xhair.setAttribute("x1",x);xhair.setAttribute("x2",x);xhair.classList.remove("hidden");}
+      if(ring){ring.setAttribute("cx",x);ring.setAttribute("cy",y);ring.classList.remove("hidden");}
+      if(readout){readout.textContent=hit.dataset.tip||fallback;readout.classList.add("is-active");}
+      if(legend)legend.classList.add("is-dim");
+    };
+    hit.onpointerleave=()=>{
+      xhair?.classList.add("hidden");ring?.classList.add("hidden");
+      if(readout){readout.textContent=fallback;readout.classList.remove("is-active");}
+      legend?.classList.remove("is-dim");
+    };
+  });
 }
 function vcpStructureScoreItems(row){
   const score=row.score_components||{},details=row.structure_score_details||{};
@@ -153,13 +459,13 @@ function vcpDestructiveResetPanel(row){
   const daysOk=Number(checks.days_after_low)>=Number(checks.min_days_after_low||5);
   return `<section class="vcp-rebuild-panel ${ready?"ready":"pending"}"><div class="vcp-rebuild-head"><div><span>短期深跌重置</span><b>${esc(reset.peak_date||"—")} → ${esc(reset.low_date||"—")}</b></div><span class="vcp-rebuild-state">${ready?"趋势已重建":"趋势重建中"}</span></div><div class="vcp-rebuild-event"><div><span>高点收盘</span><b>${vcpNumber(reset.peak_close,2)}</b></div><div><span>低点收盘</span><b>${vcpNumber(reset.low_close,2)}</b></div><div><span>收盘回撤</span><b>${vcpNumber(reset.close_drawdown_pct,2)}%</b></div><div><span>下跌历时</span><b>${esc(reset.decline_days)} 日</b></div></div><h5>趋势重建条件</h5><div class="vcp-rebuild-checks">${vcpRebuildCheck("低点后时间",daysOk,`${checks.days_after_low??"—"}/${checks.min_days_after_low??5} 日`)}${vcpRebuildCheck("连续站上 MA60",checks.consecutive_closes_above_ma60===true,`${checks.required_consecutive_closes_above_ma60??3} 日`)}${vcpRebuildCheck("MA20 ≥ MA60",checks.ma20_above_ma60===true,checks.ma20_above_ma60===true?"满足":"等待")}${vcpRebuildCheck("MA60 斜率 ≥ 0",checks.ma60_slope_ok===true,vcpNumber(checks.ma60_slope,4))}</div><h5>重置后的候选收缩</h5><p>候选段仅用于观察；全部重建条件满足后，才允许作为新的正式 VCP 收缩。</p><div class="vcp-detail-table"><table><thead><tr><th>候选段</th><th>时间</th><th>收盘回撤</th><th>持续</th><th>段均量</th><th>确认状态</th></tr></thead><tbody>${vcpRebuildContractionRows(row)}</tbody></table></div></section>`;
 }
-renderVcpDetail=function(row){if(!row){$("vcp-detail").innerHTML="<p class='muted'>请选择一只结构标的</p>";return;}const metric=(label,value)=>`<div class="vcp-metric"><span>${label}</span><b>${value}</b></div>`,riskValues=Array.isArray(row.structure_risk_flags)?row.structure_risk_flags:String(row.structure_risk_flags||"").split(";"),flags=[...new Set(riskValues.filter(Boolean))].map(signalRiskLabel),contractions=Array.isArray(row.contractions)?row.contractions:[],extensions=Array.isArray(row.contraction_extensions)?row.contraction_extensions:[],standardCount=Number.isFinite(Number(row.contraction_count))?Number(row.contraction_count):contractions.length,extensionCount=extensions.length,extensionScore=Number(row.contraction_extension_score)||0,score=row.score_components||{},conditions=Array.isArray(row.structure_conditions)?row.structure_conditions:[],misses=Array.isArray(row.structure_misses)?row.structure_misses:[],sector=row.sector||{},sourceTone=["core","expansion","both","unknown"].includes(row.source_tone)?row.source_tone:"unknown",scoreItems=vcpStructureScoreItems(row),phaseHtml=sector.sector_phase?`${sectorPhaseTag(sector)} ${sectorHealthTag(sector)}`:sectorStateTag(sector.sector_state||"数据暂缺"),sectorHtml=row.sw_l2_name?`<h4>所属板块</h4><div class="vcp-sector"><div><span>申万二级</span><b>${esc(row.sw_l2_name)}</b></div><div><span>阶段 / 阶段趋势</span>${phaseHtml}</div><div><span>20日排名</span><b>${sector.rank_20?`#${sector.rank_20}`:"—"}</b></div><div><span>20日相对强度</span><b class="${cls(sector.relative_strength_20)}">${pct(sector.relative_strength_20)}</b></div></div>`:`<h4>所属板块</h4><p class="muted">申万二级分类暂缺</p>`;$("vcp-detail").innerHTML=`<div class="signal-detail-topline"><p class="section-label">结构详情</p><div class="signal-primary-tags">${vcpStatus(row.bloom_status)}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div></div><h3>${esc(row.name)} <span class="muted">${esc(row.code)}</span></h3><div class="vcp-metrics">${metric("结构阶段",esc(row.model2_stage||"—"))}${metric("结构评分",vcpNumber(row.structure_score,0))}${metric("当前价格",vcpNumber(row.close,2))}${metric("距 MA20",`${vcpNumber(row.distance_ma20)}%`)}${metric("距 Pivot",`${vcpNumber(row.pivot_distance)}%`)}${metric("缩量系数",`${vcpNumber(row.volume_dry_up,2)}x`)}${metric("收缩轮次",`${standardCount}标准+${extensionCount}收缩`)}${metric("跟踪天数",row.days_tracked==null||row.days_tracked===""?"—":esc(row.days_tracked))}</div>${sectorHtml}<h4>关键位置</h4><div class="vcp-key-levels">${metric("Pivot",vcpNumber(row.pivot_price,2))}${metric("支撑",vcpNumber(row.support_price,2))}${metric("失效位",vcpNumber(row.invalid_price,2))}</div>${vcpImpulsePanel(row)}<h4>收缩与量能</h4><div class="vcp-contraction-summary"><div class="summary-standard"><span>标准收缩</span><b>${standardCount} 轮</b><small>决定结构轮数与阶段</small></div><div class="summary-extension"><span>扩展收缩</span><b>${extensionCount} 轮</b><small>增强结构质量${extensionScore?` · +${vcpNumber(extensionScore,0)}分`:""}</small></div></div><p class="muted vcp-contraction-help">所有段按时间排列；段均量为该段日均成交量，收复幅度为低点后的反弹幅度。扩展段不计入标准轮数。</p><div class="vcp-detail-table vcp-contraction-table"><table><thead><tr><th>段类型</th><th>时间</th><th>收盘回撤</th><th>持续</th><th>段均量</th><th>收复</th><th>量价说明</th></tr></thead><tbody>${vcpContractionRows(row)}</tbody></table></div><p class="detail-meta">当前量能：${esc(row.volume_pattern||"—")} · 近端缩量系数 ${vcpNumber(row.volume_dry_up,2)}x</p><h4>结构评分依据 <span>${vcpNumber(row.structure_score,0)} 分</span></h4><div class="vcp-score-grid">${scoreItems}</div>${vcpStructureScoreEvidence(row)}<p class="vcp-evidence"><b>成立证据：</b>${esc(conditions.join("；")||"—")}</p><p class="vcp-evidence muted"><b>待改善：</b>${esc(misses.join("；")||"无")}</p><h4>观察与风险</h4><p>${esc(row.watch_reason||"—")}</p><p class="muted">${esc(row.next_watch_point||"")}</p>${flags.length?`<div class="vcp-flags">${flags.map(flag=>`<span>${esc(flag)}</span>`).join("")}</div>`:""}${row.llm_insight?`<h4>Bloom 解读</h4><p>${esc(row.llm_insight)}</p>`:""}`;};
+renderVcpDetail=function(row){if(!row){$("vcp-detail").innerHTML="<p class='muted'>请选择一只结构标的</p>";return;}const metric=(label,value,extra="",tip="")=>`<div class="vcp-metric${extra?` ${extra}`:""}"${tip?` title="${esc(tip)}"`:""}><span>${label}</span><b>${value}</b></div>`,riskValues=Array.isArray(row.structure_risk_flags)?row.structure_risk_flags:String(row.structure_risk_flags||"").split(";"),flags=[...new Set(riskValues.filter(Boolean))].map(signalRiskLabel),contractions=Array.isArray(row.contractions)?row.contractions:[],extensions=Array.isArray(row.contraction_extensions)?row.contraction_extensions:[],standardCount=Number.isFinite(Number(row.contraction_count))?Number(row.contraction_count):contractions.length,extensionCount=extensions.length,extensionScore=Number(row.contraction_extension_score)||0,score=row.score_components||{},conditions=Array.isArray(row.structure_conditions)?row.structure_conditions:[],misses=Array.isArray(row.structure_misses)?row.structure_misses:[],sector=row.sector||{},sourceTone=["core","expansion","both","unknown"].includes(row.source_tone)?row.source_tone:"unknown",scoreItems=vcpStructureScoreItems(row),phaseHtml=sector.sector_phase?`${sectorPhaseTag(sector)} ${sectorHealthTag(sector)}`:sectorStateTag(sector.sector_state||"数据暂缺"),sectorBarHtml=row.sw_l2_name?`<div class="vcp-sector-inline"><div class="vcp-sec-left"><span class="vcp-sec-label">板块</span><b>${esc(row.sw_l2_name)}</b><div class="vcp-sector-tags">${phaseHtml}</div></div><div class="vcp-sec-right"><span>20日排名 <b>${sector.rank_20?`#${sector.rank_20}`:"—"}</b></span><i></i><span title="板块成分股20日中位涨跌幅 − 全A20日中位涨跌幅">20日相对强度 <b class="${cls(sector.relative_strength_20)}">${pct(sector.relative_strength_20)}</b></span></div></div>`:`<div class="vcp-sector-inline"><span class="muted">申万二级分类暂缺</span></div>`;$("vcp-detail").innerHTML=`<div class="vcp-detail-head"><div class="vcp-detail-title"><h3>${esc(row.name)}</h3><small>${esc(row.code)}</small></div><div class="signal-primary-tags">${vcpStatus(row.bloom_status)}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div></div><section class="vcp-core-deck"><div class="vcp-metrics">${metric("结构阶段",esc(row.model2_stage||"—"))}${metric("结构评分",vcpNumber(row.structure_score,0),"is-score")}${metric("收缩轮次",`${standardCount}标准+${extensionCount}收缩`)}${metric("5/20量比",`${vcpNumber(row.volume_dry_up,2)}x`,"","5日均量 ÷ 20日均量（<0.80x 缩量，>1.00x 放量）")}</div>${sectorBarHtml}</section>${vcpStructureChart(row)}${vcpImpulsePanel(row)}<section class="vcp-deck-card vcp-contractions-card"><div class="vcp-deck-head"><span class="vcp-deck-title">收缩与量能</span><span class="vcp-deck-sub">${esc(row.volume_pattern||"—")} · 5/20量比 ${vcpNumber(row.volume_dry_up,2)}x</span></div><div class="vcp-contraction-summary"><div class="summary-standard"><span>标准收缩</span><b>${standardCount} 轮</b><small>决定结构轮数与阶段</small></div><div class="summary-extension"><span>扩展收缩</span><b>${extensionCount} 轮</b><small>增强结构质量${extensionScore?` · +${vcpNumber(extensionScore,0)}分`:""}</small></div></div><div class="vcp-detail-table vcp-contraction-table"><table><thead><tr><th>段类型</th><th>时间</th><th>收盘回撤</th><th>持续天数</th><th>段均量</th><th>低点收复</th><th>量价说明</th></tr></thead><tbody>${vcpContractionRows(row)}</tbody></table></div><p class="vcp-deck-footnote">按时间排列 · 段均量为该段日均成交量，低点收复为低点后反弹幅度；扩展段不计入标准轮数</p></section><section class="vcp-deck-card vcp-score-card"><div class="vcp-deck-head"><span class="vcp-deck-title">结构评分依据</span><span class="vcp-deck-score">${vcpNumber(row.structure_score,0)} 分</span></div><div class="vcp-score-grid">${scoreItems}</div><div class="vcp-score-notes">${vcpStructureScoreEvidence(row)}<p class="vcp-evidence"><b>成立证据：</b>${esc(conditions.join("；")||"—")}</p><p class="vcp-evidence muted"><b>待改善：</b>${esc(misses.join("；")||"无")}</p></div></section><section class="vcp-deck-card vcp-watch-card"><div class="vcp-deck-head"><span class="vcp-deck-title">观察与风险</span></div><div class="vcp-watch-body"><p class="vcp-watch-main">${esc(row.watch_reason||"—")}</p>${row.next_watch_point?`<p class="vcp-watch-next">${esc(row.next_watch_point)}</p>`:""}${flags.length?`<div class="vcp-flags">${flags.map(flag=>`<span>${esc(flag)}</span>`).join("")}</div>`:""}${row.llm_insight?`<div class="vcp-llm-block"><span class="vcp-deck-title">Bloom 解读</span><p class="vcp-llm-insight">${esc(row.llm_insight)}</p></div>`:""}</div></section>`;};
 const renderVcpDetailWithSummary = renderVcpDetail;
 renderVcpDetail = function (row) {
   renderVcpDetailWithSummary(row);
   const detail = $("vcp-detail");
   if (row?.destructive_reset) {
-    detail.querySelector(".vcp-metrics")?.insertAdjacentHTML("afterend",vcpDestructiveResetPanel(row));
+    detail.querySelector(".vcp-core-deck")?.insertAdjacentHTML("afterend",vcpDestructiveResetPanel(row));
     if(row.model2_stage==="TREND_REBUILD"){
       const tags=detail.querySelector(".signal-primary-tags");
       tags?.querySelector(".status-pill")?.remove();
@@ -179,10 +485,12 @@ renderVcpDetail = function (row) {
     scoreGrid?.previousElementSibling?.remove();
     scoreGrid?.remove();
     detail.querySelectorAll(".vcp-evidence").forEach(item=>item.remove());
+    detail.querySelector(".vcp-score-card")?.remove();
   }
   detail.querySelector(".vcp-contraction-summary")?.remove();
   detail.querySelectorAll(".vcp-contraction-table tr").forEach((row) => row.lastElementChild?.remove());
   detail.querySelector(".vcp-contraction-table td[colspan]")?.setAttribute("colspan", "6");
+  if (typeof document !== "undefined" && typeof bindVcpStructureChart === "function") bindVcpStructureChart();
 };
 const renderVcpBase = renderVcp;
 renderVcp = function () {
@@ -190,14 +498,15 @@ renderVcp = function () {
   const filters=[["PRE_BREAKOUT_ALL","全部"],["PRE_BREAKOUT_FOCUS","突破前跟踪"],["EARLY","早期"],["FORMING","形成中"],["MATURE","成熟"],["TRIGGERED","已触发"],["POST_BREAKOUT","突破后跟踪"],["TREND_REBUILD","趋势重建"],["RISK_BLOCKED","风险阻断"]];
   const filtered=vcpFilter==="PRE_BREAKOUT_FOCUS"?rows.filter(row=>row.tracking_scope!=="POST_BREAKOUT"&&row.pre_breakout_focus===true):vcpFilter==="PRE_BREAKOUT_ALL"?rows.filter(row=>row.tracking_scope!=="POST_BREAKOUT"):vcpFilter==="TREND_REBUILD"?rows.filter(row=>row.tracking_scope!=="POST_BREAKOUT"&&row.model2_stage==="TREND_REBUILD"):vcpFilter==="POST_BREAKOUT"?rows.filter(row=>row.tracking_scope==="POST_BREAKOUT"):rows.filter(row=>row.tracking_scope!=="POST_BREAKOUT"&&row.bloom_status===vcpFilter);
   const postLabels={POST_BREAKOUT_HOT:{label:"强势",tone:"hot"},POST_BREAKOUT_RETEST:{label:"回踩",tone:"retest"},POST_BREAKOUT_CONSOLIDATING:{label:"整理",tone:"consolidating"},POST_BREAKOUT_FAILED:{label:"失败",tone:"failed"},POST_BREAKOUT_EXPIRED:{label:"到期",tone:"expired"}};
-  $("vcp-summary").innerHTML=[["突破前跟踪",summary.pre_breakout_focus_total||0],["突破前全部",summary.pre_breakout_total||0],["趋势重建",summary.trend_rebuild_total||0],["突破后跟踪",summary.post_breakout_total||0],["结构成熟",status.MATURE||0],["形成中",status.FORMING||0]].map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join("");
+  const kpis=[["突破前跟踪",summary.pre_breakout_focus_total||0,"is-focus"],["突破前全部",summary.pre_breakout_total||0,""],["趋势重建",summary.trend_rebuild_total||0,""],["突破后跟踪",summary.post_breakout_total||0,""],["结构成熟",status.MATURE||0,""],["形成中",status.FORMING||0,""]];
+  $("vcp-summary").innerHTML=kpis.map(([k,v,clsName])=>`<div class="${clsName}${Number(v)===0?" is-zero":""}"><span>${k}</span><b>${v}</b></div>`).join("");
   $("vcp-filters").innerHTML=filters.map(([key,label])=>`<button class="${key===vcpFilter?"active":""}" data-filter="${key}">${label}</button>`).join("");
   $("vcp-filters").querySelectorAll("button").forEach(button=>button.onclick=()=>{vcpFilter=button.dataset.filter;renderVcp();});
-  const scopeLabel=vcpFilter==="POST_BREAKOUT"?"突破后标的":vcpFilter==="TREND_REBUILD"?"深跌后趋势重建标的":vcpFilter==="PRE_BREAKOUT_FOCUS"?"达到重点观察门槛":"突破前结构";
   const scopeTotal=vcpFilter==="POST_BREAKOUT"?(summary.post_breakout_total||0):vcpFilter==="TREND_REBUILD"?(summary.trend_rebuild_total||0):(summary.pre_breakout_total||0);
-  $("vcp-filter-note").textContent=`显示 ${filtered.length}/${scopeTotal} 只 · ${scopeLabel}`;
+  $("vcp-filter-note").innerHTML=`<b>${filtered.length}</b> / ${scopeTotal} 只`;
   if(!filtered.some(row=>row.code===vcpSelectedCode))vcpSelectedCode=filtered[0]?.code;
-  $("vcp-table").innerHTML=`<thead><tr><th>标的</th><th>${vcpFilter==="POST_BREAKOUT"?"突破后状态":"结构"}</th><th>生命周期</th><th>${vcpFilter==="POST_BREAKOUT"?"突破后日数":"板块"}</th><th>${vcpFilter==="POST_BREAKOUT"?"突破时结构分":"结构分"}</th><th>风险</th></tr></thead><tbody>${filtered.map(row=>{const post=postLabels[row.post_breakout_state];return `<tr class="vcp-table-row ${row.code===vcpSelectedCode?"selected":""}" data-code="${esc(row.code)}"><td><div class="vcp-cell-content"><div class="vcp-symbol"><b>${esc(row.name)}</b><span class="vcp-list-note">${esc(row.code)}</span></div></div></td><td><div class="vcp-cell-content">${row.tracking_scope==="POST_BREAKOUT"?`<span class="post-breakout-pill post-${esc(post?.tone||"unknown")}">${esc(post?.label||row.post_breakout_state||"—")}</span>`:esc(row.model2_stage||"—")}</div></td><td><div class="vcp-cell-content">${row.tracking_scope==="POST_BREAKOUT"?esc(row.structure_breakout_date||"—"):vcpStatus(row.bloom_status)}</div></td><td><div class="vcp-cell-content">${row.tracking_scope==="POST_BREAKOUT"?(row.breakout_days==null||row.breakout_days===""?"—":`${esc(row.breakout_days)} 日`):esc(row.sw_l2_name||"—")}</div></td><td><div class="vcp-cell-content">${vcpNumber(row.tracking_scope==="POST_BREAKOUT"?row.structure_breakout_score:row.structure_score,0)}</div></td><td class="risk-${String(row.risk_level||"").toLowerCase()}"><div class="vcp-cell-content">${esc(row.risk_level||"—")}</div></td></tr>`;}).join("")||"<tr><td colspan='6' class='muted'>该跟踪范围暂无标的</td></tr>"}</tbody>`;
+  const stageClass=(stage)=>{const s=String(stage||"").toUpperCase();return s.includes("TIGHT")?"stage-tight":s.includes("FORMING")?"stage-forming":s.includes("REBUILD")?"stage-rebuild":"stage-early";};
+  $("vcp-table").innerHTML=`<thead><tr><th class="vcp-col-symbol">标的</th><th class="vcp-col-stage">${vcpFilter==="POST_BREAKOUT"?"突破后状态":"结构"}</th><th class="vcp-col-status">生命周期</th><th class="vcp-col-sector">${vcpFilter==="POST_BREAKOUT"?"突破后日数":"板块"}</th><th class="vcp-col-score">${vcpFilter==="POST_BREAKOUT"?"突破时结构分":"结构分"}</th></tr></thead><tbody>${filtered.map(row=>{const post=postLabels[row.post_breakout_state];const rawScore=Number(row.tracking_scope==="POST_BREAKOUT"?row.structure_breakout_score:row.structure_score);const scoreCls=Number.isFinite(rawScore)?(rawScore>=75?"is-high":rawScore>=65?"is-mid":""):"";return `<tr class="vcp-table-row ${row.code===vcpSelectedCode?"selected":""}" data-code="${esc(row.code)}"><td class="vcp-col-symbol"><div class="vcp-symbol"><b>${esc(row.name)}</b><span class="vcp-list-note">${esc(row.code)}</span></div></td><td class="vcp-col-stage">${row.tracking_scope==="POST_BREAKOUT"?`<span class="post-breakout-pill post-${esc(post?.tone||"unknown")}">${esc(post?.label||row.post_breakout_state||"—")}</span>`:`<span class="vcp-stage-tag ${stageClass(row.model2_stage)}">${esc(row.model2_stage||"—")}</span>`}</td><td class="vcp-col-status">${row.tracking_scope==="POST_BREAKOUT"?esc(row.structure_breakout_date||"—"):vcpStatus(row.bloom_status)}</td><td class="vcp-col-sector">${row.tracking_scope==="POST_BREAKOUT"?(row.breakout_days==null||row.breakout_days===""?"—":`${esc(row.breakout_days)} 日`):esc(row.sw_l2_name||"—")}</td><td class="vcp-col-score ${scoreCls}">${vcpNumber(row.tracking_scope==="POST_BREAKOUT"?row.structure_breakout_score:row.structure_score,0)}</td></tr>`;}).join("")||"<tr><td colspan='5' class='muted'>该跟踪范围暂无标的</td></tr>"}</tbody>`;
   $("vcp-table").querySelectorAll("tbody tr[data-code]").forEach(tr=>tr.onclick=()=>{const list=$("vcp-list-scroll"),listTop=list?.scrollTop||0;vcpSelectedCode=tr.dataset.code;renderVcp();if(list)list.scrollTop=listTop;});
   renderVcpDetail(filtered.find(row=>row.code===vcpSelectedCode));
   $("vcp-meta").textContent = "";
@@ -208,7 +517,8 @@ function renderState() {
   const s = context.market_state || {}, a = context.breadth?.all_a || {}, liquidity = context.market_liquidity || context.market_state_explainer?.liquidity;
   const explainer = context.market_state_explainer || {};
   const panel = $("state-panel");
-  const regimeKey = String(s.raw_label || s.confirmed_state || "DEFENSIVE").toUpperCase();
+  const labelToRegime = { "防御期": "DEFENSIVE", "弱势震荡": "CONSOLIDATING", "修复期": "RECOVERY_WATCH", "结构行情": "SELECTIVE", "趋势扩散": "OFFENSIVE" };
+  const regimeKey = String(s.confirmed_state || labelToRegime[s.label] || s.raw_label || "DEFENSIVE").toUpperCase();
   if (panel) panel.dataset.regime = regimeKey;
   $("market-state").textContent = s.label || "—";
   $("state-duration").textContent = `持续 ${s.duration_days ?? "—"} 交易日${s.structure_tag ? ` · ${s.structure_tag}` : ""}`;
@@ -217,7 +527,16 @@ function renderState() {
   $("risk-tags").innerHTML = liquidityTag + (s.risk_tags || []).map((v) => `<span class="tag">${esc(v)}</span>`).join("") + oppTag;
   $("state-analysis").textContent = s.analysis || "—";
   const transition = $("state-transition");
-  if (s.transition) { transition.textContent = s.transition; transition.classList.remove("hidden"); } else transition.classList.add("hidden");
+  if (s.transition) {
+    const m = String(s.transition).match(/^潜在变化[：:]\s*(.+?)信号[，,]\s*第\s*(\d+\/\d+)\s*个确认日$/);
+    transition.textContent = m ? `潜在变化 · ${m[1]} ${m[2]}日` : String(s.transition);
+    transition.title = String(s.transition);
+    transition.classList.remove("hidden");
+  } else {
+    transition.textContent = "";
+    transition.removeAttribute("title");
+    transition.classList.add("hidden");
+  }
   $("data-status").textContent = `数据更新至 ${context.meta.run_date} · 全A覆盖 ${a.valid_count}/${a.universe_size} (${pct((a.coverage_ratio || 0) * 100)})`;
 
   // 5-stage Market Regime Spectrum Rail (minimal, self-explanatory)
@@ -270,13 +589,13 @@ function renderState() {
   if (microEl) {
     const idxMa20 = metricsList.find((m) => m.label === "站上 MA20 宽基")?.value;
     const items = [
-      idxMa20 != null ? ["宽基>MA20", String(idxMa20)] : null,
-      a.above_ma20_ratio != null ? ["全A>MA20", pct(a.above_ma20_ratio, 1)] : null,
-      a.above_ma60_ratio != null ? ["全A>MA60", pct(a.above_ma60_ratio, 1)] : null,
-      liquidity?.turnover_ratio_5_20 != null ? ["量比", `${Number(liquidity.turnover_ratio_5_20).toFixed(2)}x`] : null,
-      liquidity?.up_amount_share != null ? ["涨额占比", pct(liquidity.up_amount_share, 1)] : null,
+      idxMa20 != null ? ["宽基>MA20", String(idxMa20), "站上20日均线的宽基指数数量"] : null,
+      a.above_ma20_ratio != null ? ["全A>MA20", pct(a.above_ma20_ratio, 1), "全A站上20日均线个股占比"] : null,
+      a.above_ma60_ratio != null ? ["全A>MA60", pct(a.above_ma60_ratio, 1), "全A站上60日均线个股占比"] : null,
+      liquidity?.turnover_ratio_5_20 != null ? ["5/20量比", `${Number(liquidity.turnover_ratio_5_20).toFixed(2)}x`, "近5日均成交额 ÷ 近20日均成交额"] : null,
+      liquidity?.up_amount_share != null ? ["上涨额占比", pct(liquidity.up_amount_share, 1), "上涨个股成交额占全A总成交额比例"] : null,
     ].filter(Boolean);
-    microEl.innerHTML = items.map(([k, v]) => `<span><small>${k}</small><b>${esc(v)}</b></span>`).join("");
+    microEl.innerHTML = items.map(([k, v, tip]) => `<span title="${esc(tip)}"><small>${k}</small><b>${esc(v)}</b></span>`).join("");
   }
 
   renderStateRules();
@@ -289,20 +608,20 @@ function renderDailyMainline() {
   const rawBlocks = m.strong_blocks || [], rawStocks = m.strong_stocks || [];
   const avgBreadth = rawBlocks.length ? rawBlocks.reduce((acc, b) => acc + Number(b.up_breadth || 0), 0) / rawBlocks.length : null;
   const resonanceSummary = rawBlocks.length
-    ? `<span class="ml-head-meta">${rawBlocks.length} 板块共振${avgBreadth != null ? ` · 均涨覆盖 <b>${pct(avgBreadth, 1)}</b>` : ""}</span>`
+    ? `<span class="ml-head-meta">${rawBlocks.length} 板块共振${avgBreadth != null ? ` · 均上涨占比 <b>${pct(avgBreadth, 1)}</b>` : ""}</span>`
     : "";
 
   const blocks = rawBlocks.map((v, i) => {
     const breadthVal = Math.max(0, Math.min(100, Number(v.up_breadth || 0)));
     const tip = `${LABELS[v.block_type] || v.block_type}${v.daily_strong_density != null ? ` · 强势密度 ${pct(v.daily_strong_density, 0)}` : ""}`;
-    return `<div class="ml-block-row" title="${esc(tip)}"><div class="ml-block-main"><span class="ml-rank">${String(i + 1).padStart(2, "0")}</span><b>${esc(v.block_name)}</b><span class="ml-block-stats">覆盖 ${pct(v.up_breadth, 1)} · 量能 ${Number(v.volume_activity).toFixed(2)}x</span><span class="ml-rs ${cls(v.relative_strength_1)}">${v.relative_strength_1 > 0 ? "+" : ""}${pct(v.relative_strength_1)}</span></div><div class="ml-breadth-bar"><i style="width:${breadthVal}%"></i></div></div>`;
+    return `<div class="ml-block-row" title="${esc(tip)}"><div class="ml-block-main"><span class="ml-rank">${String(i + 1).padStart(2, "0")}</span><b>${esc(v.block_name)}</b><span class="ml-block-stats">上涨占比 ${pct(v.up_breadth, 1)} · 量能活跃 ${Number(v.volume_activity).toFixed(2)}x</span><span class="ml-rs ${cls(v.relative_strength_1)}">${v.relative_strength_1 > 0 ? "+" : ""}${pct(v.relative_strength_1)}</span></div><div class="ml-breadth-bar"><i style="width:${breadthVal}%"></i></div></div>`;
   }).join("");
 
   const stocks = rawStocks.map((v) => {
     const ret = Number(v.return_1);
     const isLimit = Number.isFinite(ret) && ret >= 9.8;
     const links = (v.selected_block_names || []).join(" / ") || "—";
-    const metrics = [`RPS1 ${Number(v.rps1_market).toFixed(0)}`, v.volume_ratio_20 != null ? `量比 ${Number(v.volume_ratio_20).toFixed(2)}x` : ""].filter(Boolean).join(" · ");
+    const metrics = [`RPS1 ${Number(v.rps1_market).toFixed(0)}`, v.volume_ratio_20 != null ? `20日量比 ${Number(v.volume_ratio_20).toFixed(2)}x` : ""].filter(Boolean).join(" · ");
     return `<div class="ml-stock-card ${isLimit ? "is-limit" : ""}"><div class="ml-stock-top"><div class="ml-stock-id"><b>${esc(v.name)}</b><small>${esc(v.code)}</small></div><span class="ml-stock-ret ${cls(ret)}">${ret > 0 ? "+" : ""}${pct(ret)}</span></div><div class="ml-stock-foot"><span class="ml-stock-concepts">${esc(links)}</span><span class="ml-stock-metrics">${esc(metrics)}</span></div></div>`;
   }).join("");
 
@@ -498,7 +817,7 @@ function renderSectors() {
   if (!selectedName || !rows.some((v) => v.block_name === selectedName)) selectedName = rows[0].block_name;
   const fmtSignedPct = (val) => val == null ? "—" : `${Number(val) > 0 ? "+" : ""}${Number(val).toFixed(2)}%`;
   const body = rows.map((v) => `<tr class="${v.block_name === selectedName ? "selected" : ""}" data-name="${esc(v.block_name)}"><td class="sec-col-rank"><b>#${v.rank_20}</b><small>${pct(v.rank_pct_20 * 100, 1)}</small></td><td class="sec-col-name">${esc(v.block_name)}</td><td class="sec-col-phase">${sectorPhaseTag(v)}</td><td class="sec-col-health">${sectorHealthTag(v)}</td><td class="sec-col-rs ${cls(v.relative_strength_20)}">${fmtSignedPct(v.relative_strength_20)}</td><td class="sec-col-rs ${cls(v.relative_strength_5)}">${fmtSignedPct(v.relative_strength_5)}</td></tr>`).join("");
-  $("sector-table").innerHTML = `<thead><tr><th class="sec-col-rank">排名</th><th class="sec-col-name">板块</th><th class="sec-col-phase">阶段</th><th class="sec-col-health">趋势</th><th class="sec-col-rs">20日相对</th><th class="sec-col-rs">5日相对</th></tr></thead><tbody>${body}</tbody>`;
+  $("sector-table").innerHTML = `<thead><tr><th class="sec-col-rank">排名</th><th class="sec-col-name">板块</th><th class="sec-col-phase">阶段</th><th class="sec-col-health">趋势</th><th class="sec-col-rs" title="板块成分股20日中位涨跌幅 − 全A20日中位涨跌幅">20日相对强度</th><th class="sec-col-rs" title="板块成分股5日中位涨跌幅 − 全A5日中位涨跌幅">5日相对强度</th></tr></thead><tbody>${body}</tbody>`;
   $("sector-table").querySelectorAll("tbody tr").forEach((tr) => tr.onclick = () => { selectedName = tr.dataset.name; renderSectors(); });
   renderDetail(rows.find((v) => v.block_name === selectedName));
   renderRankTabs();
@@ -506,7 +825,7 @@ function renderSectors() {
 }
 function loadContext(date) { const contexts=window.QUANT_DASHBOARD_MARKET_CONTEXTS||{}; if(contexts[date])return Promise.resolve(contexts[date]); return new Promise((resolve,reject)=>{const script=document.createElement("script");script.src=`data/${monthPath(date)}/market_context_${date}.js`;script.onload=()=>{const value=(window.QUANT_DASHBOARD_MARKET_CONTEXTS||{})[date];script.remove();resolve(value);};script.onerror=()=>reject(new Error(`无法加载 ${date} 的市场数据`));document.head.appendChild(script);}); }
 async function load(date){try{context=await loadContext(date);if(!context)throw new Error(`缺少 ${date} 的市场数据`);$("load-error").classList.add("hidden");renderState();renderDailyMainline();renderIndexes();renderSectors();}catch(error){const n=$("load-error");n.textContent=error.message;n.classList.remove("hidden");}}
-function main(){const urlMod=new URLSearchParams(window.location.search).get("module");if(urlMod&&MODULES[urlMod])activeModule=urlMod;const data=window.QUANT_DASHBOARD_INDEX?.market;if(!data?.latest){const n=$("load-error");n.textContent="尚未生成市场展示数据，请先运行市场模块。";n.classList.remove("hidden");return;}const s=$("date-select");s.innerHTML=data.available.slice().sort().reverse().map((v)=>`<option value="${v}">${v}</option>`).join("");s.value=data.latest;s.onchange=()=>applyDate(s.value);$("date-picker-toggle").onclick=()=>{const panel=$("date-picker-panel"),open=panel.classList.toggle("hidden");$("date-picker-toggle").setAttribute("aria-expanded",String(!open));renderCalendar();};$("state-help-toggle").onclick=()=>{const rules=$("state-rules"), open=rules.classList.toggle("hidden"); $("state-help-toggle").setAttribute("aria-expanded", String(!open));};renderCalendar();applyDate(s.value);renderModuleNav();renderModule();}main();
+function main(){const params=new URLSearchParams(window.location.search),urlMod=params.get("module"),urlDate=params.get("date");if(urlMod&&MODULES[urlMod])activeModule=urlMod;const data=window.QUANT_DASHBOARD_INDEX?.market;if(!data?.latest){const n=$("load-error");n.textContent="尚未生成市场展示数据，请先运行市场模块。";n.classList.remove("hidden");return;}const s=$("date-select");s.innerHTML=data.available.slice().sort().reverse().map((v)=>`<option value="${v}">${v}</option>`).join("");s.value=urlDate&&data.available.includes(urlDate)?urlDate:data.latest;s.onchange=()=>applyDate(s.value);$("date-prev").onclick=()=>stepDate(-1);$("date-next").onclick=()=>stepDate(1);$("date-picker-toggle").onclick=(ev)=>{ev.stopPropagation();const panel=$("date-picker-panel"),hidden=panel.classList.toggle("hidden");$("date-picker-toggle").setAttribute("aria-expanded",String(!hidden));if(!hidden){calendarMonth=`20${s.value.slice(0,4)}`;renderCalendar();}};document.addEventListener("click",(ev)=>{const ctrl=$("date-control");if(ctrl&&!ctrl.contains(ev.target))closeDatePicker();});document.addEventListener("keydown",(ev)=>{if(ev.key==="Escape")closeDatePicker();});$("state-help-toggle").onclick=()=>{const rules=$("state-rules"), open=rules.classList.toggle("hidden"); $("state-help-toggle").setAttribute("aria-expanded", String(!open));};renderCalendar();applyDate(s.value);renderModuleNav();renderModule();}main();
 
 function signalTypeLabel(value) {
   return {PULLBACK_BUY:"回踩买点",BREAKOUT_BUY:"突破买点",RETEST_BUY:"回踩确认"}[value] || value || "—";
@@ -550,7 +869,7 @@ function renderSignalDetail(row){
   const metric=(label,value)=>`<div class="vcp-metric"><span>${label}</span><b>${value}</b></div>`,reasons=row.setup_reasons||[],misses=row.setup_misses||[],flags=signalRiskFlags(row),actual=row.signal_kind==="TRIGGERED",base=Number((reasons.join("；").match(/结构基础(-?\d+)/)||[])[1])||0,typeScore={PULLBACK_BUY:6,BREAKOUT_BUY:10,RETEST_BUY:15}[row.setup_signal]||0,pattern=Number(row.setup_pattern_score)||0,quality=Math.max(0,pattern-typeScore),risk=actual?(Number(row.setup_score)||0)-base-pattern:0;
   const scoreHtml=actual?`<div class="signal-score-grid"><div><span>结构基础</span><b>${base}</b></div><div><span>类型基础分</span><b>${typeScore}</b></div><div><span>动作质量分</span><b>${quality}</b></div><div><span>风险修正</span><b>${risk>=0?`+${risk}`:risk}</b></div></div><p class="detail-meta">买点分 ${vcpNumber(row.setup_score,0)} = 结构基础 ${base} + 动作分 ${pattern} + 风险修正 ${risk>=0?`+${risk}`:risk}</p>`:`<p class="muted">这是条件计划，尚未触发，买点评分与质量等级将在触发当日计算。</p>`;
   const status=actual?"当日触发":row.plan_action==="FOLLOW"?"次日延续计划":"次日新计划";
-  $("signals-detail").innerHTML=`<p class="section-label">买点详情</p><h3>${esc(row.name)} <span class="muted">${esc(row.code)}</span></h3><span class="status-pill ${actual?"status-triggered":"status-early"}">${status}</span><div class="vcp-metrics">${metric("买点类型",esc(signalTypeLabel(row.setup_signal)))}${metric("质量等级",esc(row.setup_quality||"—"))}${metric("买点分",vcpNumber(row.setup_score,0))}${metric("建议仓位",esc(row.suggested_position||"—"))}${metric("动作提示",esc(row.action_hint||"—"))}${metric("结构阶段",esc(row.structure_stage||"—"))}</div><h4>量价参考</h4><div class="signal-reference-grid">${metric("当前价格",vcpNumber(row.close,2))}${metric("MA20 / MA60",`${vcpNumber(row.MA20,2)} / ${vcpNumber(row.MA60,2)}`)}${metric("Pivot",vcpNumber(row.pivot_price,2))}${metric("支撑 / 失效",`${vcpNumber(row.support_price,2)} / ${vcpNumber(row.invalid_price,2)}`)}${metric("距 Pivot",`${vcpNumber(row.pivot_distance)}%`)}${metric("距 MA20",`${vcpNumber(row.distance_ma20)}%`)}${metric("当日 / 20日均量",`${vcpVolume(row.volume)} / ${vcpVolume(row.vol_ma20)}`)}${metric("量比 / 缩量系数",`${vcpNumber(row.vol_ratio,2)}x / ${vcpNumber(row.volume_dry_up,2)}x`)}</div><h4>触发价格与量能条件</h4><p>${signalPlanText(row)}</p><h4>买点评分组成</h4>${scoreHtml}<h4>买点说明</h4><p><b>满足条件：</b>${esc(reasons.join("；")||"等待计划条件满足")}</p><p class="muted"><b>待确认 / 风险：</b>${esc(misses.join("；")||"无")}</p>${row.llm_note?`<p class="detail-meta">计划说明：${esc(row.llm_note)}</p>`:""}${flags.length?`<div class="vcp-flags">${flags.map(flag=>`<span>${esc(flag)}</span>`).join("")}</div>`:""}`;
+  $("signals-detail").innerHTML=`<p class="section-label">买点详情</p><h3>${esc(row.name)} <span class="muted">${esc(row.code)}</span></h3><span class="status-pill ${actual?"status-triggered":"status-early"}">${status}</span><div class="vcp-metrics">${metric("买点类型",esc(signalTypeLabel(row.setup_signal)))}${metric("质量等级",esc(row.setup_quality||"—"))}${metric("买点分",vcpNumber(row.setup_score,0))}${metric("建议仓位",esc(row.suggested_position||"—"))}${metric("动作提示",esc(row.action_hint||"—"))}${metric("结构阶段",esc(row.structure_stage||"—"))}</div><h4>量价参考</h4><div class="signal-reference-grid">${metric("当前价格",vcpNumber(row.close,2))}${metric("MA20 / MA60",`${vcpNumber(row.MA20,2)} / ${vcpNumber(row.MA60,2)}`)}${metric("Pivot",vcpNumber(row.pivot_price,2))}${metric("支撑 / 失效",`${vcpNumber(row.support_price,2)} / ${vcpNumber(row.invalid_price,2)}`)}${metric("距 Pivot",`${vcpNumber(row.pivot_distance)}%`)}${metric("距 MA20",`${vcpNumber(row.distance_ma20)}%`)}${metric("当日 / 20日均量",`${vcpVolume(row.volume)} / ${vcpVolume(row.vol_ma20)}`)}${metric("当日量比 / 5/20量比",`${vcpNumber(row.vol_ratio,2)}x / ${vcpNumber(row.volume_dry_up,2)}x`)}</div><h4>触发价格与量能条件</h4><p>${signalPlanText(row)}</p><h4>买点评分组成</h4>${scoreHtml}<h4>买点说明</h4><p><b>满足条件：</b>${esc(reasons.join("；")||"等待计划条件满足")}</p><p class="muted"><b>待确认 / 风险：</b>${esc(misses.join("；")||"无")}</p>${row.llm_note?`<p class="detail-meta">计划说明：${esc(row.llm_note)}</p>`:""}${flags.length?`<div class="vcp-flags">${flags.map(flag=>`<span>${esc(flag)}</span>`).join("")}</div>`:""}`;
 }
 
 function signalRiskLabel(value) {
@@ -624,7 +943,7 @@ function renderSignalDetail(row){
   const summary = row.signal_kind === "PLAN"
     ? `${row.plan_reason || "次日买点计划"}，最高潜在${row.setup_quality || "—"}级；仅当上方量价条件同时满足时才转为实际买点。`
     : `${signalTypeLabel(row.setup_signal)}已在当日触发，${row.reason || "请结合上方量价参考与失效位跟踪。"}${row.previous_plan_hit ? "；前一交易日已有同类型计划。" : ""}`;
-  $("signals-detail").innerHTML=`<p class="section-label">买点详情</p><h3>${esc(row.name)} <span class="muted">${esc(row.code)}</span></h3><div class="signal-primary-tags"><span class="status-pill ${actual?"status-triggered":"status-early"}">${status}</span>${row.previous_plan_hit?`<span class="status-pill status-mature" title="计划日 ${esc(row.previous_plan_source_date||"—")}">前日计划命中</span>`:""}<span class="signal-source-pill source-${sourceTone}">${esc(row.source_label||"来源待确认")}</span></div><div class="signal-detail-tags">${group("市场板块",marketHtml+sectorHtml)}${group("财务提示",financialHtml)}${additionalHtml?group("附加信息",additionalHtml,"signal-tag-additional"):""}${technicalHtml?group("技术风险",technicalHtml,"signal-tag-technical"):""}</div><div class="vcp-metrics">${metric("买点类型",esc(signalTypeLabel(row.setup_signal)))}${metric("结构阶段",esc(row.structure_stage||row.model2_stage||"—"))}</div><div class="signal-position-advice ${row.position_status==="ACTIONABLE"||row.position_status==="PLAN_CONDITIONAL"?"position-active":"position-observe"}"><span>${row.signal_kind==="PLAN"?"条件仓位预案":"仓位建议"}</span><b>${esc(row.position_advice||"观察")}</b><p>${esc(breakdown)}</p><small>${esc(row.position_reason||"")}</small></div><h4>${actual?"参考触发条件":"次日触发条件"}</h4>${conditionHtml}<h4>资金验证</h4>${capitalHtml}<h4>量价参考</h4><div class="signal-reference-grid">${metric("当前价格",vcpNumber(row.close,2))}${metric("MA20 / MA60",`${vcpNumber(row.MA20,2)} / ${vcpNumber(row.MA60,2)}`)}${metric("Pivot",vcpNumber(row.pivot_price,2))}${metric("支撑 / 失效",`${vcpNumber(row.support_price,2)} / ${vcpNumber(row.invalid_price,2)}`)}${metric("距 Pivot",`${vcpNumber(row.pivot_distance)}%`)}${metric("距 MA20",`${vcpNumber(row.distance_ma20)}%`)}${metric("当日 / 20日均量",`${vcpVolume(row.volume)} / ${vcpVolume(row.vol_ma20)}`)}${metric("量比 / 缩量系数",`${vcpNumber(row.vol_ratio,2)}x / ${vcpNumber(row.volume_dry_up,2)}x`)}</div><h4>${actual?"买点评分组成":"计划质量"}</h4>${scoreHtml}<h4>买点概述</h4><p class="signal-summary">${esc(summary)}</p>`;
+  $("signals-detail").innerHTML=`<p class="section-label">买点详情</p><h3>${esc(row.name)} <span class="muted">${esc(row.code)}</span></h3><div class="signal-primary-tags"><span class="status-pill ${actual?"status-triggered":"status-early"}">${status}</span>${row.previous_plan_hit?`<span class="status-pill status-mature" title="计划日 ${esc(row.previous_plan_source_date||"—")}">前日计划命中</span>`:""}<span class="signal-source-pill source-${sourceTone}">${esc(row.source_label||"来源待确认")}</span></div><div class="signal-detail-tags">${group("市场板块",marketHtml+sectorHtml)}${group("财务提示",financialHtml)}${additionalHtml?group("附加信息",additionalHtml,"signal-tag-additional"):""}${technicalHtml?group("技术风险",technicalHtml,"signal-tag-technical"):""}</div><div class="vcp-metrics">${metric("买点类型",esc(signalTypeLabel(row.setup_signal)))}${metric("结构阶段",esc(row.structure_stage||row.model2_stage||"—"))}</div><div class="signal-position-advice ${row.position_status==="ACTIONABLE"||row.position_status==="PLAN_CONDITIONAL"?"position-active":"position-observe"}"><span>${row.signal_kind==="PLAN"?"条件仓位预案":"仓位建议"}</span><b>${esc(row.position_advice||"观察")}</b><p>${esc(breakdown)}</p><small>${esc(row.position_reason||"")}</small></div><h4>${actual?"参考触发条件":"次日触发条件"}</h4>${conditionHtml}<h4>资金验证</h4>${capitalHtml}<h4>量价参考</h4><div class="signal-reference-grid">${metric("当前价格",vcpNumber(row.close,2))}${metric("MA20 / MA60",`${vcpNumber(row.MA20,2)} / ${vcpNumber(row.MA60,2)}`)}${metric("Pivot",vcpNumber(row.pivot_price,2))}${metric("支撑 / 失效",`${vcpNumber(row.support_price,2)} / ${vcpNumber(row.invalid_price,2)}`)}${metric("距 Pivot",`${vcpNumber(row.pivot_distance)}%`)}${metric("距 MA20",`${vcpNumber(row.distance_ma20)}%`)}${metric("当日 / 20日均量",`${vcpVolume(row.volume)} / ${vcpVolume(row.vol_ma20)}`)}${metric("当日量比 / 5/20量比",`${vcpNumber(row.vol_ratio,2)}x / ${vcpNumber(row.volume_dry_up,2)}x`)}</div><h4>${actual?"买点评分组成":"计划质量"}</h4>${scoreHtml}<h4>买点概述</h4><p class="signal-summary">${esc(summary)}</p>`;
 }
 
 const renderSignalDetailContent = renderSignalDetail;
@@ -653,7 +972,7 @@ function renderDetail(row) {
     const roleClass = { "领涨": "leader", "趋势核心": "core", "观察": "watch" }[leader.role] || "watch";
     const maTag = `${leader.above_ma20 ? ">20" : "<20"}/${leader.above_ma60 ? ">60" : "<60"}`;
     const rps = currentKind.startsWith("industry_") ? leader.rps20_industry : leader.rps20_market;
-    return `<div class="sector-leader"><span class="sector-leader-rank">${String(leader.rank).padStart(2, "0")}</span><div class="sector-leader-name"><div class="sector-leader-top"><b>${esc(leader.name)}</b><small>${esc(leader.code)}</small><span class="leader-role ${roleClass}">${esc(leader.role)}</span></div><div class="sector-leader-meta">${rpsLabel} ${vcpNumber(rps, 0)} · 20日 <span class="${cls(leader.return_20)}">${fmtSignedPct(leader.return_20, 1)}</span> · ${maTag} · 量 ${vcpNumber(leader.volume_ratio_20, 2)}x</div></div><div class="sector-leader-score"><b>${vcpNumber(leader.strength_score, 0)}</b><small>强度</small></div></div>`;
+    return `<div class="sector-leader"><span class="sector-leader-rank">${String(leader.rank).padStart(2, "0")}</span><div class="sector-leader-name"><div class="sector-leader-top"><b>${esc(leader.name)}</b><small>${esc(leader.code)}</small><span class="leader-role ${roleClass}">${esc(leader.role)}</span></div><div class="sector-leader-meta">${rpsLabel} ${vcpNumber(rps, 0)} · 20日涨 <span class="${cls(leader.return_20)}">${fmtSignedPct(leader.return_20, 1)}</span> · ${maTag} · 20日量比 ${vcpNumber(leader.volume_ratio_20, 2)}x</div></div><div class="sector-leader-score"><b>${vcpNumber(leader.strength_score, 0)}</b><small>强度</small></div></div>`;
   }).join("");
   const basisShort = row.data_status === "READY" ? "点时快照" : row.data_status === "BACKFILL" ? "成分回填" : "历史积累";
   const fullTip = `阶段趋势只作变化提醒，不参与阶段等级或信号放行；加权方向分范围 −1～+1（不是涨跌幅）；${row.data_status === "READY" ? "每日点时快照" : row.data_status === "BACKFILL" ? "当前成分快照回填（非严格点时）" : "历史积累中"}`;
@@ -672,8 +991,8 @@ function renderDetail(row) {
     <div class="sec-kpi-strip">
       <div><span>20日排名</span><b>#${row.rank_20}</b><small>前${pct(row.rank_pct_20 * 100, 1)}</small></div>
       <div><span>5日排名</span><b>#${row.rank_5}</b><small>前${pct(row.rank_pct_5 * 100, 1)}</small></div>
-      <div><span>20日相对</span><b class="${cls(row.relative_strength_20)}">${fmtSignedPct(row.relative_strength_20)}</b></div>
-      <div><span>5日相对</span><b class="${cls(row.relative_strength_5)}">${fmtSignedPct(row.relative_strength_5)}</b></div>
+      <div title="板块成分股20日中位涨跌幅 − 全A20日中位涨跌幅"><span>20日相对强度</span><b class="${cls(row.relative_strength_20)}">${fmtSignedPct(row.relative_strength_20)}</b></div>
+      <div title="板块成分股5日中位涨跌幅 − 全A5日中位涨跌幅"><span>5日相对强度</span><b class="${cls(row.relative_strength_5)}">${fmtSignedPct(row.relative_strength_5)}</b></div>
     </div>
     <div class="sec-telemetry-split">
       <div>
@@ -694,7 +1013,7 @@ function renderDetail(row) {
     ${leaderRows ? `<section class="sector-leaders"><p class="sec-sub-title">板块强势股 <span>Top 3</span></p>${leaderRows}</section>` : ""}
     <div class="sec-traj-block">
       <p class="sec-sub-title">近期阶段轨迹 <span>最新 10 日</span></p>
-      <table class="detail-history"><thead><tr><th>日期</th><th>20日</th><th>5日</th><th>阶段</th><th>趋势</th></tr></thead><tbody>${trajectoryRows}</tbody></table>
+      <table class="detail-history"><thead><tr><th>日期</th><th>20日排名</th><th>5日排名</th><th>阶段</th><th>趋势</th></tr></thead><tbody>${trajectoryRows}</tbody></table>
       <p class="sec-detail-foot" title="${esc(fullTip)}">方向分 ${vcpNumber(row.sector_health_score, 2)} · ${basisShort} ${history.length}/20日</p>
     </div>`;
 }

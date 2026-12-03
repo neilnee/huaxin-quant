@@ -65,10 +65,10 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 15px 16px 10px;
+  padding: 0 16px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  background: rgba(9, 10, 13, 0.84);
+  background: #08090c;
   overflow: hidden;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
@@ -78,42 +78,48 @@
   position: absolute;
   inset: 0 0 auto 0;
   height: 2px;
-  background: rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.12);
   pointer-events: none;
+  z-index: 2;
 }
 
 .idx-card.state-up {
-  border-color: rgba(242, 73, 87, 0.24);
-  background:
-    radial-gradient(280px 120px at 100% 0%, rgba(242, 73, 87, 0.08), transparent 72%),
-    rgba(9, 10, 13, 0.86);
+  border-color: rgba(242, 73, 87, 0.28);
 }
 
 .idx-card.state-up::before {
-  background: linear-gradient(90deg, #f24957, rgba(242, 73, 87, 0.24));
+  background: linear-gradient(90deg, #f24957, rgba(242, 73, 87, 0.30));
 }
 
 .idx-card.state-pullback::before {
-  background: linear-gradient(90deg, #f0b45a, rgba(240, 180, 90, 0.22));
+  background: linear-gradient(90deg, #f0b45a, rgba(240, 180, 90, 0.25));
 }
 
 .idx-card.state-down::before {
-  background: linear-gradient(90deg, rgba(77, 163, 255, 0.45), rgba(29, 199, 148, 0.30), transparent);
+  background: linear-gradient(90deg, rgba(77, 163, 255, 0.55), rgba(29, 199, 148, 0.32), transparent);
 }
 
 .idx-card:hover {
   border-color: var(--line-strong);
-  background: rgba(14, 16, 22, 0.92);
 }
 
 .idx-card.state-up:hover {
-  border-color: rgba(242, 73, 87, 0.42);
+  border-color: rgba(242, 73, 87, 0.46);
 }
 
-/* Layer 1: Quote & Multi-Horizon Subline */
+/* Layer 1: Distinct Elevated Header Band (Clear Primary Anchor) */
 .idx-head {
-  padding-bottom: 10px;
-  border-bottom: 1px solid var(--line-subtle);
+  margin: 0 -16px 4px;
+  padding: 13px 16px 11px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.022) 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.095);
+}
+
+.idx-card.state-up .idx-head {
+  background:
+    radial-gradient(260px 100px at 100% 0%, rgba(242, 73, 87, 0.14), transparent 75%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.022) 100%);
+  border-bottom-color: rgba(242, 73, 87, 0.22);
 }
 
 .idx-head-top {
@@ -126,15 +132,15 @@
 .idx-id {
   display: inline-flex;
   align-items: baseline;
-  gap: 6px;
+  gap: 7px;
   min-width: 0;
 }
 
 .idx-id b {
-  color: var(--text);
-  font-size: 15px;
-  font-weight: 680;
-  letter-spacing: -0.015em;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 720;
+  letter-spacing: -0.02em;
   white-space: nowrap;
 }
 
@@ -162,18 +168,27 @@
 
 .idx-quote strong {
   color: #ffffff;
-  font-size: 17px;
-  font-weight: 700;
+  font-size: 17.5px;
+  font-weight: 720;
   letter-spacing: -0.025em;
 }
 
 .idx-chg {
-  font-size: 12.5px;
+  padding: 1.5px 6px;
+  border-radius: var(--radius-badge);
+  font-size: 11.5px;
   font-weight: 680;
 }
 
-.idx-chg.positive { color: var(--up); }
-.idx-chg.negative { color: var(--down); }
+.idx-chg.positive {
+  background: var(--tone-positive);
+  color: #ff8e96;
+}
+
+.idx-chg.negative {
+  background: var(--tone-negative);
+  color: #6ee2ba;
+}
 
 .idx-head-sub {
   display: flex;

@@ -491,7 +491,19 @@ function sectorHealthText(row) { const health=row.sector_health||"数据不足";
 function sectorHealthTag(row) { const health=row.sector_health||"数据不足",level=Number(row.sector_health_level),classes={"2":"health-strong","1":"health-good","0":"health-stable","-1":"health-cooling","-2":"health-divergence"},hasPulse=row.short_pulse===true||row.short_pulse===1||["1","true"].includes(String(row.short_pulse).toLowerCase()),pulse=hasPulse?` <span class="sector-state pulse">短线脉冲</span>`:"",title=health==="数据不足"?"阶段趋势数据不足":`阶段趋势 ${sectorHealthLevelText(row)}；加权方向分 ${vcpNumber(row.sector_health_score,2)}，不是涨跌幅或阶段等级`; return `<span class="sector-state ${health==="数据不足"?"building":classes[String(level)]||"building"}" title="${esc(title)}">${esc(sectorHealthText(row))}</span>${pulse}`; }
 function renderDetail(row) { const h=historyFor(row.block_name), hr=h.slice(-10).reverse().map((v)=>`<tr><td>${v.trade_date}</td><td>#${v.rank_20}</td><td>#${v.rank_5}</td><td class="${cls(v.relative_strength_20)}">${pct(v.relative_strength_20)}</td><td class="${cls(v.relative_strength_5)}">${pct(v.relative_strength_5)}</td></tr>`).join(""); const metric=(label,value,klass="")=>`<div><span>${label}</span><b class="${klass}">${value}</b></div>`; $("sector-detail").innerHTML=`<p class="section-label">板块详情</p><h3>${esc(row.block_name)}</h3>${sectorStateTag(row.sector_state)}<div class="detail-grid detail-primary">${metric("20日排名", `#${row.rank_20}`)}${metric("5日排名", `#${row.rank_5}`)}${metric("20日相对强度", pct(row.relative_strength_20), cls(row.relative_strength_20))}${metric("5日相对强度", pct(row.relative_strength_5), cls(row.relative_strength_5))}</div><p class="detail-heading">收益与参与度</p><div class="detail-grid">${metric("20日中位收益", pct(row.return_20), cls(row.return_20))}${metric("成员数", row.member_count)}${metric("上涨占比", pct(row.up_breadth))}${metric("量能活跃", `${row.volume_activity.toFixed(2)}x`)}</div><p class="detail-heading">趋势扩散</p><div class="detail-grid">${metric("站上 MA20", pct(row.above_ma20_ratio))}${metric("站上 MA60", pct(row.above_ma60_ratio))}${metric("60日新高", pct(row.new_high_ratio))}${metric("强势股密度", pct(row.strong_stock_density))}</div><p class="detail-meta">阶段数据 ${h.length}/20 日｜${row.history_basis==="point_in_time"?"每日快照（点时）":"当前成分快照回填（非严格点时）"}</p><p class="detail-heading">近期阶段轨迹 <span>最新 10 日</span></p><table class="detail-history"><thead><tr><th>日期</th><th>20日排名</th><th>5日排名</th><th>20日相对</th><th>5日相对</th></tr></thead><tbody>${hr||"<tr><td colspan='5' class='muted'>历史积累中</td></tr>"}</tbody></table>`; }
 function renderMatrix() { const days=(context.sector_rank_matrix[currentKind]?.[rankWindow]||[]).slice(-20).reverse(), head=Array.from({length:20},(_,i)=>`<th>#${i+1}</th>`).join(""), body=days.map((d)=>{const m=new Map(d.ranks.map((v)=>[v.rank,v]));return `<tr><td>${d.trade_date}</td>${Array.from({length:20},(_,i)=>{const v=m.get(i+1);return v?`<td class="matrix-cell ${v.rank<=10?"rank-hot":"rank-mid"} ${v.block_name===matrixSelectedName?"matrix-selected":""}" data-matrix-name="${esc(v.block_name)}" title="点击高亮该板块的全部历史位置">${esc(v.block_name)}</td>`:"<td class='matrix-cell muted'>—</td>";}).join("")}</tr>`;}).join(""); $("history-matrix").innerHTML=`<thead><tr><th>日期</th>${head}</tr></thead><tbody>${body||"<tr><td class='muted'>历史积累中</td></tr>"}</tbody>`; $("history-matrix").querySelectorAll("[data-matrix-name]").forEach((cell)=>cell.onclick=()=>{matrixSelectedName=matrixSelectedName===cell.dataset.matrixName?null:cell.dataset.matrixName;renderMatrix();}); }
- function renderSectors() { renderSectorTabs(); const rows=context.sector_rankings[currentKind]||[]; if(!rows.length)return; if(!selectedName||!rows.some((v)=>v.block_name===selectedName))selectedName=rows[0].block_name; const body=rows.map((v)=>`<tr class="${v.block_name===selectedName?"selected":""}" data-name="${esc(v.block_name)}"><td>${v.rank_20}<br><span class="muted">前${pct(v.rank_pct_20*100,1)}</span></td><td>${esc(v.block_name)}</td><td>${sectorPhaseTag(v)}</td><td>${sectorHealthTag(v)}</td><td class="${cls(v.relative_strength_20)}">${pct(v.relative_strength_20)}</td><td class="${cls(v.relative_strength_5)}">${pct(v.relative_strength_5)}</td></tr>`).join(""); $("sector-table").innerHTML=`<thead><tr><th>20日排名</th><th>板块</th><th>阶段</th><th>阶段趋势</th><th>20日相对强度</th><th>5日相对强度</th></tr></thead><tbody>${body}</tbody>`; $("sector-table").querySelectorAll("tbody tr").forEach((tr)=>tr.onclick=()=>{selectedName=tr.dataset.name;renderSectors();}); renderDetail(rows.find((v)=>v.block_name===selectedName));renderRankTabs();renderMatrix(); }
+function renderSectors() {
+  renderSectorTabs();
+  const rows = context.sector_rankings[currentKind] || [];
+  if (!rows.length) return;
+  if (!selectedName || !rows.some((v) => v.block_name === selectedName)) selectedName = rows[0].block_name;
+  const fmtSignedPct = (val) => val == null ? "—" : `${Number(val) > 0 ? "+" : ""}${Number(val).toFixed(2)}%`;
+  const body = rows.map((v) => `<tr class="${v.block_name === selectedName ? "selected" : ""}" data-name="${esc(v.block_name)}"><td class="sec-col-rank"><b>#${v.rank_20}</b><small>${pct(v.rank_pct_20 * 100, 1)}</small></td><td class="sec-col-name">${esc(v.block_name)}</td><td class="sec-col-phase">${sectorPhaseTag(v)}</td><td class="sec-col-health">${sectorHealthTag(v)}</td><td class="sec-col-rs ${cls(v.relative_strength_20)}">${fmtSignedPct(v.relative_strength_20)}</td><td class="sec-col-rs ${cls(v.relative_strength_5)}">${fmtSignedPct(v.relative_strength_5)}</td></tr>`).join("");
+  $("sector-table").innerHTML = `<thead><tr><th class="sec-col-rank">排名</th><th class="sec-col-name">板块</th><th class="sec-col-phase">阶段</th><th class="sec-col-health">趋势</th><th class="sec-col-rs">20日相对</th><th class="sec-col-rs">5日相对</th></tr></thead><tbody>${body}</tbody>`;
+  $("sector-table").querySelectorAll("tbody tr").forEach((tr) => tr.onclick = () => { selectedName = tr.dataset.name; renderSectors(); });
+  renderDetail(rows.find((v) => v.block_name === selectedName));
+  renderRankTabs();
+  renderMatrix();
+}
 function loadContext(date) { const contexts=window.QUANT_DASHBOARD_MARKET_CONTEXTS||{}; if(contexts[date])return Promise.resolve(contexts[date]); return new Promise((resolve,reject)=>{const script=document.createElement("script");script.src=`data/${monthPath(date)}/market_context_${date}.js`;script.onload=()=>{const value=(window.QUANT_DASHBOARD_MARKET_CONTEXTS||{})[date];script.remove();resolve(value);};script.onerror=()=>reject(new Error(`无法加载 ${date} 的市场数据`));document.head.appendChild(script);}); }
 async function load(date){try{context=await loadContext(date);if(!context)throw new Error(`缺少 ${date} 的市场数据`);$("load-error").classList.add("hidden");renderState();renderDailyMainline();renderIndexes();renderSectors();}catch(error){const n=$("load-error");n.textContent=error.message;n.classList.remove("hidden");}}
 function main(){const urlMod=new URLSearchParams(window.location.search).get("module");if(urlMod&&MODULES[urlMod])activeModule=urlMod;const data=window.QUANT_DASHBOARD_INDEX?.market;if(!data?.latest){const n=$("load-error");n.textContent="尚未生成市场展示数据，请先运行市场模块。";n.classList.remove("hidden");return;}const s=$("date-select");s.innerHTML=data.available.slice().sort().reverse().map((v)=>`<option value="${v}">${v}</option>`).join("");s.value=data.latest;s.onchange=()=>applyDate(s.value);$("date-picker-toggle").onclick=()=>{const panel=$("date-picker-panel"),open=panel.classList.toggle("hidden");$("date-picker-toggle").setAttribute("aria-expanded",String(!open));renderCalendar();};$("state-help-toggle").onclick=()=>{const rules=$("state-rules"), open=rules.classList.toggle("hidden"); $("state-help-toggle").setAttribute("aria-expanded", String(!open));};renderCalendar();applyDate(s.value);renderModuleNav();renderModule();}main();
@@ -628,9 +640,63 @@ renderSignalDetail = function (row) {
 };
 
 function renderDetail(row) {
-  const history=historyFor(row.block_name),trajectory=history.slice(-10).reverse().map(point=>`<tr><td>${point.trade_date}</td><td>#${point.rank_20}</td><td>#${point.rank_5}</td><td class="${cls(point.relative_strength_20)}">${pct(point.relative_strength_20)}</td><td class="${cls(point.relative_strength_5)}">${pct(point.relative_strength_5)}</td></tr>`).join(""),metric=(label,value,klass="")=>`<div><span>${label}</span><b class="${klass}">${value}</b></div>`,leaders=(context.sector_leaders||{})[`${currentKind}:${row.block_name}`]||[],rpsLabel=currentKind.startsWith("industry_")?"行业 RPS":"市场 RPS";
-  const leaderRows=leaders.map(leader=>{const roleClass={"领涨":"leader","趋势核心":"core","观察":"watch"}[leader.role]||"watch",trend=`${leader.above_ma20?"站上20":"20下方"} · ${leader.above_ma60?"站上60":"60下方"}`,rps=currentKind.startsWith("industry_")?leader.rps20_industry:leader.rps20_market;return `<div class="sector-leader"><span class="sector-leader-rank">${leader.rank}</span><div class="sector-leader-name"><b>${esc(leader.name)}</b><small>${esc(leader.code)}</small> <span class="leader-role ${roleClass}">${esc(leader.role)}</span><div class="sector-leader-meta">${rpsLabel} ${vcpNumber(rps,0)} · 20日 <span class="${cls(leader.return_20)}">${pct(leader.return_20)}</span> · ${trend} · 量能 ${vcpNumber(leader.volume_ratio_20,2)}x</div></div><div class="sector-leader-score"><b>${vcpNumber(leader.strength_score,0)}</b><small>强度分</small></div></div>`;}).join("");
-  $("sector-detail").innerHTML=`<h3>${esc(row.block_name)}</h3><div class="sector-state-line">${sectorPhaseTag(row)} ${sectorHealthTag(row)} <span class="sector-tier">阶段等级 ${esc(row.sector_policy_tier||"D")}</span></div><div class="detail-grid detail-primary">${metric("20日排名",`#${row.rank_20} · 前${pct(row.rank_pct_20*100,1)}`)}${metric("5日排名",`#${row.rank_5} · 前${pct(row.rank_pct_5*100,1)}`)}${metric("20日相对强度",pct(row.relative_strength_20),cls(row.relative_strength_20))}${metric("5日相对强度",pct(row.relative_strength_5),cls(row.relative_strength_5))}</div><p class="detail-heading">收益与参与度</p><div class="detail-grid">${metric("20日中位收益",pct(row.return_20),cls(row.return_20))}${metric("成员数",row.member_count)}${metric("5日上涨扩散",pct(row.up_breadth_5))}${metric("今日参与度",pct(row.up_breadth))}${metric("量能活跃",`${row.volume_activity.toFixed(2)}x`)}</div><p class="detail-heading">趋势扩散</p><div class="detail-grid">${metric("站上 MA20",pct(row.above_ma20_ratio))}${metric("站上 MA60",pct(row.above_ma60_ratio))}${metric("60日新高",pct(row.new_high_ratio))}${metric("强势股密度",pct(row.strong_stock_density))}</div>${leaderRows?`<section class="sector-leaders"><p class="detail-heading">板块强势股 <span>Top 3 · 量价强度</span></p>${leaderRows}</section>`:""}<p class="detail-meta">阶段趋势只作变化提醒，不参与阶段等级或信号放行 · 加权方向分 ${vcpNumber(row.sector_health_score,2)}（范围 −1～+1，不是涨跌幅）<br>阶段数据 ${history.length}/20 日｜${row.data_status==="READY"?"每日快照（点时）":row.data_status==="BACKFILL"?"当前成分快照回填（非严格点时）":"历史积累中"}</p><p class="detail-heading">近期阶段轨迹 <span>最新 10 日</span></p><table class="detail-history"><thead><tr><th>日期</th><th>20日排名</th><th>5日排名</th><th>阶段</th><th>阶段趋势</th></tr></thead><tbody>${history.slice(-10).reverse().map(point=>`<tr><td>${point.trade_date}</td><td>#${point.rank_20}</td><td>#${point.rank_5}</td><td>${esc(point.data_status==="BUILDING"?"数据积累":point.data_status==="BACKFILL"?"回填数据":point.sector_phase==="NONE"?"观察":point.sector_phase||"观察")}</td><td>${esc(sectorHealthText(point))}</td></tr>`).join("")||"<tr><td colspan='5' class='muted'>历史积累中</td></tr>"}</tbody></table>`;
+  const history = historyFor(row.block_name);
+  const leaders = (context.sector_leaders || {})[`${currentKind}:${row.block_name}`] || [];
+  const rpsLabel = currentKind.startsWith("industry_") ? "行业RPS" : "市场RPS";
+  const fmtSignedPct = (val, d = 2) => val == null ? "—" : `${Number(val) > 0 ? "+" : ""}${Number(val).toFixed(d)}%`;
+  const clampPct = (val) => Math.max(0, Math.min(100, Number(val) || 0));
+  const statRow = (label, valueText, opts = {}) => {
+    const bar = opts.bar != null ? `<div class="sec-stat-bar ${opts.barTone || "blue"}"><i style="width:${clampPct(opts.bar)}%"></i></div>` : "";
+    return `<div class="sec-stat-row"><div><span>${label}</span><b class="${opts.klass || ""}">${valueText}</b></div>${bar}</div>`;
+  };
+  const leaderRows = leaders.map((leader) => {
+    const roleClass = { "领涨": "leader", "趋势核心": "core", "观察": "watch" }[leader.role] || "watch";
+    const maTag = `${leader.above_ma20 ? ">20" : "<20"}/${leader.above_ma60 ? ">60" : "<60"}`;
+    const rps = currentKind.startsWith("industry_") ? leader.rps20_industry : leader.rps20_market;
+    return `<div class="sector-leader"><span class="sector-leader-rank">${String(leader.rank).padStart(2, "0")}</span><div class="sector-leader-name"><div class="sector-leader-top"><b>${esc(leader.name)}</b><small>${esc(leader.code)}</small><span class="leader-role ${roleClass}">${esc(leader.role)}</span></div><div class="sector-leader-meta">${rpsLabel} ${vcpNumber(rps, 0)} · 20日 <span class="${cls(leader.return_20)}">${fmtSignedPct(leader.return_20, 1)}</span> · ${maTag} · 量 ${vcpNumber(leader.volume_ratio_20, 2)}x</div></div><div class="sector-leader-score"><b>${vcpNumber(leader.strength_score, 0)}</b><small>强度</small></div></div>`;
+  }).join("");
+  const basisShort = row.data_status === "READY" ? "点时快照" : row.data_status === "BACKFILL" ? "成分回填" : "历史积累";
+  const fullTip = `阶段趋势只作变化提醒，不参与阶段等级或信号放行；加权方向分范围 −1～+1（不是涨跌幅）；${row.data_status === "READY" ? "每日点时快照" : row.data_status === "BACKFILL" ? "当前成分快照回填（非严格点时）" : "历史积累中"}`;
+  const trajectoryRows = history.slice(-10).reverse().map((point) => {
+    const phaseTxt = point.data_status === "BUILDING" ? "积累" : point.data_status === "BACKFILL" ? "回填" : point.sector_phase === "NONE" ? "观察" : point.sector_phase || "观察";
+    return `<tr><td>${point.trade_date}</td><td>#${point.rank_20}</td><td>#${point.rank_5}</td><td>${esc(phaseTxt)}</td><td>${esc(sectorHealthText(point))}</td></tr>`;
+  }).join("") || "<tr><td colspan='5' class='muted'>历史积累中</td></tr>";
+
+  $("sector-detail").innerHTML = `
+    <div class="sec-detail-head">
+      <div>
+        <div class="sec-detail-title-row"><h3>${esc(row.block_name)}</h3>${sectorPhaseTag(row)} ${sectorHealthTag(row)}</div>
+      </div>
+      <div class="sec-detail-badge"><b>${esc(row.sector_policy_tier || "D")}级</b><i>·</i><span>${row.member_count ?? "—"} 股</span></div>
+    </div>
+    <div class="sec-kpi-strip">
+      <div><span>20日排名</span><b>#${row.rank_20}</b><small>前${pct(row.rank_pct_20 * 100, 1)}</small></div>
+      <div><span>5日排名</span><b>#${row.rank_5}</b><small>前${pct(row.rank_pct_5 * 100, 1)}</small></div>
+      <div><span>20日相对</span><b class="${cls(row.relative_strength_20)}">${fmtSignedPct(row.relative_strength_20)}</b></div>
+      <div><span>5日相对</span><b class="${cls(row.relative_strength_5)}">${fmtSignedPct(row.relative_strength_5)}</b></div>
+    </div>
+    <div class="sec-telemetry-split">
+      <div>
+        <p class="sec-sub-title">收益与参与</p>
+        ${statRow("20日中位收益", fmtSignedPct(row.return_20), { klass: cls(row.return_20) })}
+        ${statRow("5日上涨扩散", pct(row.up_breadth_5, 1), { bar: row.up_breadth_5, barTone: "warm" })}
+        ${statRow("今日参与度", pct(row.up_breadth, 1), { bar: row.up_breadth, barTone: "warm" })}
+        ${statRow("量能活跃", `${Number(row.volume_activity).toFixed(2)}x`)}
+      </div>
+      <div>
+        <p class="sec-sub-title">趋势扩散</p>
+        ${statRow("站上 MA20", pct(row.above_ma20_ratio, 1), { bar: row.above_ma20_ratio, barTone: "blue" })}
+        ${statRow("站上 MA60", pct(row.above_ma60_ratio, 1), { bar: row.above_ma60_ratio, barTone: "blue" })}
+        ${statRow("60日新高", pct(row.new_high_ratio, 1))}
+        ${statRow("强势股密度", pct(row.strong_stock_density, 1))}
+      </div>
+    </div>
+    ${leaderRows ? `<section class="sector-leaders"><p class="sec-sub-title">板块强势股 <span>Top 3</span></p>${leaderRows}</section>` : ""}
+    <div class="sec-traj-block">
+      <p class="sec-sub-title">近期阶段轨迹 <span>最新 10 日</span></p>
+      <table class="detail-history"><thead><tr><th>日期</th><th>20日</th><th>5日</th><th>阶段</th><th>趋势</th></tr></thead><tbody>${trajectoryRows}</tbody></table>
+      <p class="sec-detail-foot" title="${esc(fullTip)}">方向分 ${vcpNumber(row.sector_health_score, 2)} · ${basisShort} ${history.length}/20日</p>
+    </div>`;
 }
 
 function loadBacktestContext(date) {

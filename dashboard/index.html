@@ -80,8 +80,32 @@
         </div>
         <div id="index-cards" class="idx-card-grid"></div>
       </section>
-      <section class="panel"><div class="section-heading"><div><p class="section-label">板块分布与延续性</p><h2>板块排名</h2></div><p>主排名：20日相对强度；点击行查看阶段证据</p></div><nav id="sector-tabs" class="tabs" aria-label="板块类别"></nav><div class="leaderboard-layout"><div class="table-scroll"><table id="sector-table"></table></div><aside id="sector-detail" class="sector-detail"></aside></div></section>
-      <section class="panel"><div class="section-heading"><div><p class="section-label">阶段轨迹</p><h2>板块相对强度排名</h2></div><p>横轴为名次，纵轴为日期；最新日期在上</p></div><nav id="rank-window-tabs" class="tabs" aria-label="相对强度窗口"></nav><div class="table-scroll matrix-wrap"><table id="history-matrix"></table></div></section>
+      <section id="sector-panel" class="panel sector-panel">
+        <div class="section-heading sector-panel-head">
+          <div>
+            <p class="section-label sec-live-eyebrow">SECTOR RANKINGS</p>
+            <h2 class="sec-hero-title">板块排名</h2>
+          </div>
+          <nav id="sector-tabs" class="tabs sector-head-tabs" aria-label="板块类别"></nav>
+        </div>
+        <div class="leaderboard-layout">
+          <div class="table-scroll"><table id="sector-table"></table></div>
+          <aside id="sector-detail" class="sector-detail"></aside>
+        </div>
+      </section>
+      <section id="matrix-panel" class="panel matrix-panel">
+        <div class="section-heading matrix-panel-head">
+          <div>
+            <p class="section-label mtx-live-eyebrow">RANK TRAJECTORY</p>
+            <h2 class="mtx-hero-title">板块相对强度排名</h2>
+          </div>
+          <div class="mtx-head-right">
+            <span class="mtx-head-hint">横轴名次 · 纵轴日期 · 点击高亮轨迹</span>
+            <nav id="rank-window-tabs" class="tabs matrix-head-tabs" aria-label="相对强度窗口"></nav>
+          </div>
+        </div>
+        <div class="table-scroll matrix-wrap"><table id="history-matrix"></table></div>
+      </section>
       <section class="panel market-guide">
         <div class="section-heading"><div><p class="section-label">READING GUIDE</p><h2>指标与状态说明</h2></div><p>以下说明对应页面当前规则，仅用于理解展示结果</p></div>
         <div class="market-guide-grid">

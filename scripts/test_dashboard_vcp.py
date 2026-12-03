@@ -89,6 +89,64 @@ class DashboardVcpIndustryContextTests(unittest.TestCase):
         self.assertEqual(result["contraction_extension_score"], 0)
         self.assertEqual(result["contraction_extensions"], [])
 
+    def test_compact_candidate_trims_audit_traces_while_preserving_display_facts(self):
+        quant = {
+            "structure_score_details": {
+                "strategy_version": "model2_quant_score_v10",
+                "status": "COMPLETE",
+                "total": 78.43,
+                "extension_score_adjustments": [{"type": "TERMINAL_MICRO_CONTRACTION", "trial_score": 6}],
+                "impulse": {
+                    "status": "COMPLETE", "anchor_id": "a1", "base_date": "2026-08-07", "base_close": 6.55,
+                    "peak_date": "2026-08-20", "peak_close": 7.6, "retention_raw": 0.55,
+                    "retention_coefficient": 0.8, "quality": 67.2, "contribution": 16.1,
+                    "metrics": {"gain_pct": 16.03, "up_volume_ratio": 4.59, "up_down_volume_ratio": 1.75},
+                    "indicator_scores": {"gain_pct": 50},
+                },
+                "impulse_evidence": {
+                    "windows": [{"lookback_days": 60, "candidate_summaries": [{"big": True}]}],
+                    "selected": {
+                        "anchor": {"anchor_id": "a1", "base_idx": 100},
+                        "group_round_numbers": [1, 2],
+                        "price": {"advance_days": 9, "path_efficiency": 0.5},
+                        "retention": {"current_close_retention_pct": 90.0, "post_group": {"big": True}},
+                        "episodes": [{"huge": True}],
+                        "candidate_summaries": [{"huge": True}],
+                    },
+                },
+                "terminal_micro": {"status": "COMPLETE", "score": 6, "checks": {"support_held": True}, "candidates": [{"huge": True}]},
+                "contraction_quality": {"status": "COMPLETE", "score": 6, "checks": {"low_rising": True}, "rounds": [{"huge": True}]},
+            },
+            "contraction_group": [{
+                "start_date": "2026-08-21", "end_date": "2026-08-27", "start_close": 7.6, "end_close": 7.13,
+                "close_pullback_pct": -6.18, "duration_days": 5, "avg_volume": 1000, "recovery_pct": 3.2,
+                "historical_trend_ma120": 6.1,
+            }],
+        }
+        industry = {
+            "sw_l2_name": "银行",
+            "sector": {"block_name": "银行", "sector_phase": "主线", "rank_20": "1", "relative_strength_20": "5.2", "daily_score": "99"},
+        }
+
+        result = dashboard_vcp.compact_candidate({}, quant, industry)
+        details = result["structure_score_details"]
+
+        self.assertEqual(details["impulse"]["anchor_id"], "a1")
+        self.assertNotIn("indicator_scores", details["impulse"])
+        self.assertNotIn("windows", details["impulse_evidence"])
+        selected = details["impulse_evidence"]["selected"]
+        self.assertEqual(selected, {
+            "anchor": {"anchor_id": "a1"},
+            "group_round_numbers": [1, 2],
+            "price": {"advance_days": 9},
+            "retention": {"current_close_retention_pct": 90.0},
+        })
+        self.assertNotIn("candidates", details["terminal_micro"])
+        self.assertNotIn("rounds", details["contraction_quality"])
+        self.assertNotIn("historical_trend_ma120", result["contractions"][0])
+        self.assertNotIn("daily_score", result["sector"])
+        self.assertEqual(result["sector"]["sector_phase"], "主线")
+
     def test_compact_candidate_keeps_destructive_reset_rebuild_audit_separate(self):
         quant = {
             "structure_stage": "TREND_REBUILD",

@@ -11,7 +11,7 @@ from unittest.mock import patch
 from scripts import bloom, quant_filter as quant
 from scripts.audit_impulse_score import trial_module
 from scripts.data.strategy_data_store import connect, load_document, save_quant
-from scripts.dashboard_vcp import compact_candidate
+from scripts.dashboard_vcp import compact_candidate, compact_structure_score_details
 from scripts.quant_scoring import IncompleteStructureScore, load_profile, presentation_fields
 from scripts.test_impulse_selection import fixture
 
@@ -100,7 +100,20 @@ class ProductionScoreTests(unittest.TestCase):
             self.assertEqual(json.loads(row['structure_score_details']), result['structure_score_details'])
             self.assertEqual(row['structure_score_policy_id'], result['structure_score_policy_id'])
         displayed = compact_candidate({}, result, {})
-        self.assertEqual(displayed['structure_score_details'], result['structure_score_details'])
+        expected_details = compact_structure_score_details(result['structure_score_details'])
+        self.assertEqual(displayed['structure_score_details'], expected_details)
+        self.assertEqual(displayed['structure_score_details']['total'], result['structure_score_details']['total'])
+        self.assertEqual(
+            displayed['structure_score_details']['impulse'].get('status'),
+            result['structure_score_details']['impulse'].get('status'),
+        )
+        self.assertEqual(
+            displayed['structure_score_details']['impulse'].get('anchor_id'),
+            result['structure_score_details']['impulse'].get('anchor_id'),
+        )
+        self.assertNotIn('windows', displayed['structure_score_details'].get('impulse_evidence', {}))
+        self.assertNotIn('episodes', displayed['structure_score_details'].get('impulse_evidence', {}).get('selected', {}))
+        self.assertNotIn('candidate_summaries', displayed['structure_score_details'].get('impulse_evidence', {}).get('selected', {}))
 
 
 class ScoreVersionContinuityTests(unittest.TestCase):

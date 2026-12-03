@@ -332,7 +332,7 @@ Bloom 日快照和事件账本必须先写入 `cache/strategy/strategy_data.sqli
 
 当日 Quant 快照必须通过日期校验。仅在没有可用历史 Bloom 状态时读取最近的历史 Quant 快照来恢复前态；历史快照缺失或日期不符时记录警告，按无前态计算。
 
-`dashboard_vcp.py` 使用当日 `bloom_input` 与策略库中的同日模型二快照，按月发布 VCP 结构页；`--all` 可重建已有 Bloom 日期。它不得改写 Bloom 状态、模型二输出或触发交易动作。
+`dashboard_vcp.py` 使用当日 `bloom_input` 与策略库中的同日模型二快照，按月发布 VCP 结构页；`--all` 可重建已有 Bloom 日期。它不得改写 Bloom 状态、模型二输出或触发交易动作。为避免浏览器解析超大展示包卡顿，发布的 `vcp_context_<YYMMDD>.js` 采用紧凑 JSON 序列化，仅保留页面展示与一致性校验所需的 `structure_score_details`（含 `strategy_version`、`status`、`extension_score_adjustments`、`impulse` 展示字段、`impulse_evidence.selected` 的 `anchor.anchor_id`/`group_round_numbers`/`price.advance_days`/`retention.current_close_retention_pct`，以及 `terminal_micro` 与 `contraction_quality` 的 `status`/`score`/`checks`/`reasons`）、`contractions` 与 `sector` 展示字段；完整扫描明细（如 `impulse_evidence.windows`、`episodes`、`candidate_summaries` 等）仍原样保存在模型二 CSV 与 `strategy_data.sqlite` 中。
 
 `dashboard_signals.py` 在每日工作流中必须以 `--fetch-capital` 启动，并按当日触发股与 Signal Plan 股票代码去重补查个股主力和融资资金。该补查使用独立于完整资金观测的请求预算；发布数据包必须记录 `capital_fetch_enabled`、实际请求数和错误列表，每条信号必须保留 `capital_support`，数据缺失时明确降级而不得省略。每日完整性核验必须确认同日信号数据包确实启用了资金补查。
 

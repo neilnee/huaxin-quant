@@ -14,7 +14,7 @@ R=(当前活动阶段各收缩段最低收盘-B)/(H-B)，保留原始值，评�
 
 当前结构、突破前一有效日与RETEST对应突破前一有效日均调用同一评分路径。买点结构基础为round(原始总分/118×100×0.6)，限制0—60；`setup_structure_score`保存原始分，`structure_conversion`保存换算。动作、类型、风险、等级门槛及MA20扣分保持。历史评分缺必要数据时本标的返回DATA_ISSUE、model2_include=false、无买点，不退回旧评分。
 
-输出保存`structure_score_policy_id`（参数ID加配置/映射指纹）、`structure_score_calibration_date`、`structure_score_maximum`、`structure_scoring_status`、`structure_score_details`及序列分/标签。完整明细记录Q/R/F、候选、阶段、尾段与序列，CSV和策略JSON/SQLite原样保存；展示读取同份分项。结构分0仅可作为DATA_ISSUE兼容占位，明细总分留空，不是有效评分。
+输出保存`structure_score_policy_id`（参数ID加配置/映射指纹）、`structure_score_calibration_date`、`structure_score_maximum`、`structure_scoring_status`、`structure_score_details`及序列分/标签。完整明细记录Q/R/F、候选、阶段、尾段与序列，CSV和策略JSON/SQLite原样保存；Dashboard展示包可裁去前端不读取的扫描轨迹（如`impulse_evidence.windows`、`episodes`、`candidate_summaries`、`terminal_micro.candidates`、`contraction_quality.rounds`），展示读取同份分项与`anchor_id`一致性事实。结构分0仅可作为DATA_ISSUE兼容占位，明细总分留空，不是有效评分。
 
 Dashboard“结构评分依据”按两列等大内容块展示，分项保留两位小数。五项常规分依次为阶段基础、整理量能、推进成果、趋势、位置，正式V10分别以弱化文字标注满分40、20、30、5、5。三项附加分为确认型重置、末端承接、优质收缩序列，统一紫色且不标满分；前两项从已保存的`structure_score_details.extension_score_adjustments`及`terminal_micro.score`拆开展示，不再合并为“扩展收缩”块，也不得在总分之外再次累加。仅在明细完整时把未命中的附加分显示为0。
 

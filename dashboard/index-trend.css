@@ -10,15 +10,15 @@
 .section-heading h2.idx-hero-title {
   margin: 5px 0 0;
   width: fit-content;
-  font: 720 clamp(22px, 2vw, 26px)/1.16 var(--terminal-font);
+  font: 720 clamp(22px, 2vw, 25px)/1.16 var(--terminal-font);
   letter-spacing: -0.03em;
   color: #ffffff;
-  filter: drop-shadow(0 0 16px rgba(77, 163, 255, 0.20));
+  filter: drop-shadow(0 0 14px rgba(77, 163, 255, 0.14));
 }
 
 @supports (background-clip: text) {
   .section-heading h2.idx-hero-title {
-    background-image: linear-gradient(100deg, #ffffff 0%, #ebf5ff 52%, #bae0ff 84%, #8cc4ff 100%);
+    background-image: var(--chrome-title-grad);
     background-clip: text;
     -webkit-background-clip: text;
     color: transparent;
@@ -65,10 +65,10 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 0 16px 10px;
+  padding: 0 14px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  background: #08090c;
+  background: #07080b;
   overflow: hidden;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
@@ -78,7 +78,7 @@
   position: absolute;
   inset: 0 0 auto 0;
   height: 2px;
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.10);
   pointer-events: none;
   z-index: 2;
 }
@@ -88,15 +88,15 @@
 }
 
 .idx-card.state-up::before {
-  background: linear-gradient(90deg, #f24957, rgba(242, 73, 87, 0.30));
+  background: linear-gradient(90deg, #f24957, rgba(242, 73, 87, 0.25), transparent 85%);
 }
 
 .idx-card.state-pullback::before {
-  background: linear-gradient(90deg, #f0b45a, rgba(240, 180, 90, 0.25));
+  background: linear-gradient(90deg, #f0b45a, rgba(240, 180, 90, 0.22), transparent 85%);
 }
 
 .idx-card.state-down::before {
-  background: linear-gradient(90deg, rgba(77, 163, 255, 0.55), rgba(29, 199, 148, 0.32), transparent);
+  background: linear-gradient(90deg, rgba(148, 163, 184, 0.42), rgba(77, 163, 255, 0.22), transparent 82%);
 }
 
 .idx-card:hover {
@@ -107,19 +107,22 @@
   border-color: rgba(242, 73, 87, 0.46);
 }
 
-/* Layer 1: Distinct Elevated Header Band (Clear Primary Anchor) */
+/* Layer 1: Distinct Elevated Quote Band (Unmistakable Primary Anchor) */
 .idx-head {
-  margin: 0 -16px 4px;
-  padding: 13px 16px 11px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.022) 100%);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.095);
+  position: relative;
+  z-index: 1;
+  margin: 0 -14px 12px;
+  padding: 14px 15px 12px;
+  background: linear-gradient(180deg, #181c26 0%, #12151d 100%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 16px rgba(0, 0, 0, 0.42);
 }
 
 .idx-card.state-up .idx-head {
   background:
-    radial-gradient(260px 100px at 100% 0%, rgba(242, 73, 87, 0.14), transparent 75%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.022) 100%);
-  border-bottom-color: rgba(242, 73, 87, 0.22);
+    radial-gradient(240px 90px at 100% 0%, rgba(242, 73, 87, 0.14), transparent 76%),
+    linear-gradient(180deg, #1a1d27 0%, #13151e 100%);
+  border-bottom-color: rgba(242, 73, 87, 0.24);
 }
 
 .idx-head-top {
@@ -138,7 +141,7 @@
 
 .idx-id b {
   color: #ffffff;
-  font-size: 16px;
+  font-size: 15.5px;
   font-weight: 720;
   letter-spacing: -0.02em;
   white-space: nowrap;
@@ -151,7 +154,7 @@
 
 .idx-struct-txt {
   font-size: 11px;
-  font-weight: 620;
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -168,8 +171,8 @@
 
 .idx-quote strong {
   color: #ffffff;
-  font-size: 17.5px;
-  font-weight: 720;
+  font-size: 18.5px;
+  font-weight: 740;
   letter-spacing: -0.025em;
 }
 
@@ -195,7 +198,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 6px;
+  margin-top: 7px;
   font-size: 11.5px;
 }
 
@@ -204,7 +207,7 @@
 }
 
 .idx-sub-rets b {
-  font-weight: 640;
+  font-weight: 620;
 }
 
 .idx-sub-rets em {
@@ -215,7 +218,7 @@
 
 .idx-ma-flags {
   display: inline-flex;
-  gap: 4px;
+  gap: 5px;
 }
 
 .idx-ma-flags i {
@@ -230,24 +233,27 @@
   color: var(--accent);
 }
 
-/* Layer 2: Frameless 2x2 Hairline Crosshair Diagnostics (Zero Boxes!) */
+/* Layer 2: Calm Recessed 2x2 Diagnostic Well (Visually Distinct from Header) */
 .idx-diag-matrix {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.014);
+  overflow: hidden;
 }
 
 .idx-diag-cell {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 10px 12px 10px 0;
-  border-bottom: 1px solid var(--line-subtle);
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   min-width: 0;
 }
 
 .idx-diag-cell:nth-child(2n) {
-  padding: 10px 0 10px 12px;
-  border-left: 1px solid var(--line-subtle);
+  border-left: 1px solid rgba(255, 255, 255, 0.05);
 }
 
 .idx-diag-cell:nth-last-child(-n+2) {
@@ -256,33 +262,60 @@
 
 .idx-diag-row {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: space-between;
   gap: 6px;
 }
 
 .idx-diag-row small {
-  color: var(--text-secondary);
-  font-size: 12px;
-  font-weight: 600;
+  color: #9ba5b7;
+  font-size: 11.5px;
+  font-weight: 560;
   white-space: nowrap;
 }
 
 .idx-diag-cell strong {
-  font-size: 13px;
-  font-weight: 650;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary) !important;
+  font-size: 12px;
+  font-weight: 560;
   line-height: 1.2;
   letter-spacing: -0.01em;
   white-space: nowrap;
 }
 
-/* Ultra-Thin 2.5px Luminous Gradient Bars */
+.idx-diag-cell strong::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--muted);
+  flex-shrink: 0;
+}
+
+.diag-dd-high strong::before,
+.diag-st-up strong::before,
+.diag-vol-active strong::before { background: #f24957; }
+.diag-dd-shallow strong::before,
+.diag-vol-normal strong::before,
+.diag-vt-medium strong::before { background: #4da3ff; }
+.diag-dd-medium strong::before,
+.diag-vt-high strong::before { background: #f0b45a; }
+.diag-dd-deep strong::before,
+.diag-st-down strong::before,
+.diag-vol-contract strong::before,
+.diag-vt-low strong::before { background: #1dc794; }
+.diag-st-flat strong::before { background: #64748b; }
+
+/* Restrained 2px Hairline Gauges (Zero Visual Noise) */
 .idx-diag-bar {
   position: relative;
-  height: 2.5px;
+  height: 2px;
   margin-top: 1px;
   border-radius: 2px;
-  background: rgba(255, 255, 255, 0.06);
+  background: rgba(255, 255, 255, 0.055);
   overflow: hidden;
 }
 
@@ -293,7 +326,7 @@
   bottom: 0;
   left: 62.5%;
   width: 1px;
-  background: rgba(255, 255, 255, 0.30);
+  background: rgba(255, 255, 255, 0.24);
 }
 
 .idx-diag-bar.is-center::after {
@@ -303,7 +336,7 @@
   bottom: 0;
   left: 50%;
   width: 1px;
-  background: rgba(255, 255, 255, 0.30);
+  background: rgba(255, 255, 255, 0.24);
 }
 
 .idx-diag-bar.is-center i {
@@ -316,31 +349,31 @@
   display: block;
   height: 100%;
   border-radius: 2px;
+  opacity: 0.65;
 }
 
-.diag-dd-high .idx-diag-bar i { background: linear-gradient(90deg, rgba(242, 73, 87, 0.45), #f24957); }
-.diag-dd-shallow .idx-diag-bar i { background: linear-gradient(90deg, rgba(77, 163, 255, 0.45), #4da3ff); }
-.diag-dd-medium .idx-diag-bar i { background: linear-gradient(90deg, rgba(240, 180, 90, 0.40), #f0b45a); }
-.diag-dd-deep .idx-diag-bar i { background: linear-gradient(90deg, rgba(29, 199, 148, 0.40), #1dc794); }
+.diag-dd-high .idx-diag-bar i { background: #f24957; }
+.diag-dd-shallow .idx-diag-bar i { background: #4da3ff; }
+.diag-dd-medium .idx-diag-bar i { background: #d99b43; }
+.diag-dd-deep .idx-diag-bar i { background: #1dc794; }
 
-.diag-st-up .idx-diag-bar i { background: linear-gradient(90deg, rgba(242, 73, 87, 0.5), #f24957); }
-.diag-st-down .idx-diag-bar i { background: linear-gradient(90deg, #1dc794, rgba(29, 199, 148, 0.45)); }
-.diag-st-flat .idx-diag-bar i { background: var(--muted); }
+.diag-st-up .idx-diag-bar i { background: #f24957; }
+.diag-st-down .idx-diag-bar i { background: #1dc794; }
+.diag-st-flat .idx-diag-bar i { background: #64748b; }
 
-.diag-vol-active .idx-diag-bar i { background: linear-gradient(90deg, #f0b45a, #f24957); }
-.diag-vol-normal .idx-diag-bar i { background: linear-gradient(90deg, rgba(77, 163, 255, 0.40), #4da3ff); }
-.diag-vol-contract .idx-diag-bar i { background: linear-gradient(90deg, rgba(29, 199, 148, 0.40), #1dc794); }
+.diag-vol-active .idx-diag-bar i { background: #e87a5d; }
+.diag-vol-normal .idx-diag-bar i { background: #4da3ff; }
+.diag-vol-contract .idx-diag-bar i { background: #1dc794; }
 
-.diag-vt-high .idx-diag-bar i { background: linear-gradient(90deg, #f0b45a, #f24957); }
-.diag-vt-medium .idx-diag-bar i { background: linear-gradient(90deg, rgba(77, 163, 255, 0.40), #4da3ff); }
-.diag-vt-low .idx-diag-bar i { background: linear-gradient(90deg, rgba(29, 199, 148, 0.40), #1dc794); }
+.diag-vt-high .idx-diag-bar i { background: #d99b43; }
+.diag-vt-medium .idx-diag-bar i { background: #4da3ff; }
+.diag-vt-low .idx-diag-bar i { background: #1dc794; }
 
-/* Layer 3: Borderless Flush 44px Auxiliary Trend Sparkline */
+/* Layer 3: Auxiliary 20-Day Trend Sparkline with Key Structural Nodes */
 .idx-spark-strip {
   position: relative;
-  margin-top: 6px;
-  padding-top: 8px;
-  border-top: 1px solid var(--line-subtle);
+  margin-top: 8px;
+  padding-top: 2px;
   cursor: crosshair;
 }
 
@@ -351,16 +384,110 @@
   overflow: visible;
 }
 
+.idx-nodes-layer {
+  transition: opacity 120ms ease;
+}
+
+.idx-spark-strip.is-hovering .idx-nodes-layer {
+  opacity: 0.16;
+}
+
+.idx-node-leader {
+  stroke: rgba(203, 213, 225, 0.24);
+  stroke-width: 0.85;
+  stroke-dasharray: 1.5 1.5;
+}
+
+.idx-node-leader.cross-up {
+  stroke: rgba(242, 73, 87, 0.42);
+}
+
+.idx-node-leader.cross-down {
+  stroke: rgba(29, 199, 148, 0.42);
+}
+
+.idx-node-dot {
+  fill: #090b10;
+  stroke-width: 1.35;
+}
+
+.idx-node-dot.hi {
+  stroke: rgba(242, 73, 87, 0.82);
+}
+
+.idx-node-dot.lo {
+  stroke: rgba(29, 199, 148, 0.82);
+}
+
+.idx-node-diamond {
+  stroke: #090b10;
+  stroke-width: 1.1;
+}
+
+.idx-node-diamond.up {
+  fill: var(--up);
+}
+
+.idx-node-diamond.down {
+  fill: var(--down);
+}
+
+.idx-node-lbl {
+  font-family: var(--font-mono);
+  font-size: 8.6px;
+  font-weight: 560;
+  letter-spacing: -0.01em;
+  user-select: none;
+}
+
+.idx-node-lbl.hi {
+  fill: rgba(226, 232, 240, 0.82);
+}
+
+.idx-node-lbl.lo {
+  fill: rgba(196, 206, 220, 0.74);
+}
+
+.idx-node-pill {
+  stroke-width: 0.85;
+}
+
+.idx-node-pill.up {
+  fill: rgba(242, 73, 87, 0.13);
+  stroke: rgba(242, 73, 87, 0.42);
+}
+
+.idx-node-pill.down {
+  fill: rgba(29, 199, 148, 0.13);
+  stroke: rgba(29, 199, 148, 0.42);
+}
+
+.idx-node-pill-txt {
+  font-family: var(--font-mono);
+  font-size: 8.2px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  user-select: none;
+}
+
+.idx-node-pill-txt.up {
+  fill: #ff8e98;
+}
+
+.idx-node-pill-txt.down {
+  fill: #64e3ba;
+}
+
 .idx-hover-pill {
   position: absolute;
-  top: 6px;
+  top: 2px;
   right: 2px;
   padding: 2px 7px;
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-badge);
-  background: rgba(10, 12, 16, 0.90);
+  background: rgba(10, 12, 16, 0.94);
   color: var(--text);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 560;
   white-space: nowrap;
   pointer-events: none;

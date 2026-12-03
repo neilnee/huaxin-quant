@@ -6,7 +6,7 @@
   position: relative;
   overflow: clip;
   background:
-    radial-gradient(520px 240px at 0% 0%, rgba(242, 73, 87, 0.10), transparent 68%),
+    var(--chrome-glow-subtle),
     var(--panel);
 }
 
@@ -15,7 +15,7 @@
   position: absolute;
   inset: 0 0 auto 0;
   height: 2px;
-  background: linear-gradient(90deg, #f24957 0%, #8b5cf6 46%, transparent 84%);
+  background: var(--chrome-rail-subtle);
   pointer-events: none;
 }
 
@@ -40,23 +40,23 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--up);
-  box-shadow: 0 0 10px rgba(242, 73, 87, 0.85);
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(77, 163, 255, 0.78);
   flex-shrink: 0;
 }
 
 .section-heading h2.cap-hero-title {
   margin: 5px 0 0;
   width: fit-content;
-  font: 720 clamp(22px, 2vw, 26px)/1.16 var(--terminal-font);
+  font: 720 clamp(22px, 2vw, 25px)/1.16 var(--terminal-font);
   letter-spacing: -0.03em;
   color: #ffffff;
-  filter: drop-shadow(0 0 16px rgba(242, 73, 87, 0.20));
+  filter: drop-shadow(0 0 14px rgba(77, 163, 255, 0.14));
 }
 
 @supports (background-clip: text) {
   .section-heading h2.cap-hero-title {
-    background-image: linear-gradient(100deg, #ffffff 0%, #ffeff1 52%, #ffc9cf 84%, #ff9aa3 100%);
+    background-image: var(--chrome-title-grad);
     background-clip: text;
     -webkit-background-clip: text;
     color: transparent;
@@ -183,10 +183,19 @@
 
 .cap-detail-title h3 {
   margin: 0;
-  color: #ffffff;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  width: fit-content;
+  color: #f3f7ff;
+  font: 720 20px/1.18 var(--terminal-font);
+  letter-spacing: 0.01em;
+}
+
+@supports (background-clip: text) {
+  .cap-detail-title h3 {
+    background-image: var(--chrome-title-grad);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+  }
 }
 
 .cap-detail-title small {

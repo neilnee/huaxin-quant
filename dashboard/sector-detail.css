@@ -6,7 +6,7 @@
   position: relative;
   overflow: clip;
   background:
-    radial-gradient(520px 240px at 0% 0%, rgba(139, 92, 246, 0.11), transparent 68%),
+    var(--chrome-glow-subtle),
     var(--panel);
 }
 
@@ -15,7 +15,7 @@
   position: absolute;
   inset: 0 0 auto 0;
   height: 2px;
-  background: linear-gradient(90deg, #8b5cf6 0%, #4da3ff 45%, transparent 82%);
+  background: var(--chrome-rail-subtle);
   pointer-events: none;
 }
 
@@ -40,23 +40,23 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--accent-violet);
-  box-shadow: 0 0 10px rgba(157, 123, 255, 0.85);
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(77, 163, 255, 0.78);
   flex-shrink: 0;
 }
 
 .section-heading h2.sec-hero-title {
   margin: 5px 0 0;
   width: fit-content;
-  font: 720 clamp(22px, 2vw, 26px)/1.16 var(--terminal-font);
+  font: 720 clamp(22px, 2vw, 25px)/1.16 var(--terminal-font);
   letter-spacing: -0.03em;
   color: #ffffff;
-  filter: drop-shadow(0 0 16px rgba(139, 92, 246, 0.22));
+  filter: drop-shadow(0 0 14px rgba(77, 163, 255, 0.14));
 }
 
 @supports (background-clip: text) {
   .section-heading h2.sec-hero-title {
-    background-image: linear-gradient(100deg, #ffffff 0%, #f1efff 52%, #d4cbff 84%, #b5a6ff 100%);
+    background-image: var(--chrome-title-grad);
     background-clip: text;
     -webkit-background-clip: text;
     color: transparent;
@@ -181,10 +181,19 @@
 
 .sec-detail-title-row h3 {
   margin: 0 2px 0 0;
-  color: #ffffff;
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.025em;
+  width: fit-content;
+  color: #f3f7ff;
+  font: 720 20px/1.18 var(--terminal-font);
+  letter-spacing: 0.01em;
+}
+
+@supports (background-clip: text) {
+  .sec-detail-title-row h3 {
+    background-image: var(--chrome-title-grad);
+    background-clip: text;
+    -webkit-background-clip: text;
+    color: transparent;
+  }
 }
 
 .sec-detail-badge {
@@ -483,7 +492,7 @@
   position: relative;
   overflow: clip;
   background:
-    radial-gradient(520px 240px at 0% 0%, rgba(29, 199, 148, 0.09), transparent 68%),
+    var(--chrome-glow-subtle),
     var(--panel);
 }
 
@@ -492,7 +501,7 @@
   position: absolute;
   inset: 0 0 auto 0;
   height: 2px;
-  background: linear-gradient(90deg, #1dc794 0%, #4da3ff 44%, transparent 82%);
+  background: var(--chrome-rail-subtle);
   pointer-events: none;
 }
 
@@ -517,23 +526,23 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: var(--down);
-  box-shadow: 0 0 10px rgba(29, 199, 148, 0.85);
+  background: var(--accent);
+  box-shadow: 0 0 10px rgba(77, 163, 255, 0.78);
   flex-shrink: 0;
 }
 
 .section-heading h2.mtx-hero-title {
   margin: 5px 0 0;
   width: fit-content;
-  font: 720 clamp(22px, 2vw, 26px)/1.16 var(--terminal-font);
+  font: 720 clamp(22px, 2vw, 25px)/1.16 var(--terminal-font);
   letter-spacing: -0.03em;
   color: #ffffff;
-  filter: drop-shadow(0 0 16px rgba(29, 199, 148, 0.18));
+  filter: drop-shadow(0 0 14px rgba(77, 163, 255, 0.14));
 }
 
 @supports (background-clip: text) {
   .section-heading h2.mtx-hero-title {
-    background-image: linear-gradient(100deg, #ffffff 0%, #e9fbf5 52%, #a8eed5 84%, #6ee2ba 100%);
+    background-image: var(--chrome-title-grad);
     background-clip: text;
     -webkit-background-clip: text;
     color: transparent;

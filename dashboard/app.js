@@ -10,7 +10,7 @@ const monthPath = (date) => `20${date.slice(0,4)}`;
 const DATE_ICON_SVG = '<svg class="date-cal-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3.2" width="12" height="10.8" rx="2" stroke="currentColor" stroke-width="1.35"/><path d="M5 1.8v2.6M11 1.8v2.6M2.4 6.6h11.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
 const DATE_CHEVRON_SVG = '<svg class="date-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function formatReportDate(date) { return date && date.length === 6 ? `20${date.slice(0,2)}-${date.slice(2,4)}-${date.slice(4,6)}` : String(date || "—"); }
-function closeDatePicker() { const panel = $("date-picker-panel"); if (!panel) return; panel.classList.add("hidden"); $("date-picker-toggle")?.setAttribute("aria-expanded", "false"); }
+function closeDatePicker({ restoreFocus = false } = {}) { const panel = $("date-picker-panel"); if (!panel) return; const wasOpen = !panel.classList.contains("hidden"); panel.classList.add("hidden"); const toggle = $("date-picker-toggle"); toggle?.setAttribute("aria-expanded", "false"); if (restoreFocus && wasOpen) toggle?.focus(); }
 function syncDateNavButtons() {
   const s = $("date-select"), prev = $("date-prev"), next = $("date-next");
   if (!s || !prev || !next) return;
@@ -44,7 +44,7 @@ function applyDate(date) {
   if (activeModule === "backtest") loadBacktest(date);
   renderCalendar();
 }
-function renderCalendar() {
+function renderCalendar(focusSelector = "") {
   const dates = [...$("date-select").options].map((option) => option.value), selected = $("date-select").value, latest = dates[0] || selected;
   if (!calendarMonth) calendarMonth = `20${selected.slice(0,4)}`;
   const [year, month] = calendarMonth.match(/\d{4}/g) ? [Number(calendarMonth.slice(0,4)), Number(calendarMonth.slice(4,6))] : [2026, 1];
@@ -57,10 +57,11 @@ function renderCalendar() {
   }
   const panel = $("date-picker-panel");
   panel.innerHTML = `<div class="calendar-head"><button type="button" data-shift="-1" aria-label="上个月">‹</button><b>${year}年 ${String(month).padStart(2,"0")}月</b><button type="button" data-shift="1" aria-label="下个月">›</button></div><div class="calendar-grid">${cells.join("")}</div><div class="calendar-foot"><span>共 ${dates.length} 交易日</span><button type="button" class="calendar-latest-btn" data-jump-latest ${selected === latest ? "disabled" : ""}>回到最新</button></div>`;
-  panel.querySelectorAll("[data-date]").forEach((button) => button.onclick = () => { applyDate(button.dataset.date); closeDatePicker(); });
-  panel.querySelectorAll("[data-shift]").forEach((button) => button.onclick = (ev) => { ev.stopPropagation(); const d = new Date(year, month - 1 + Number(button.dataset.shift), 1); calendarMonth = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`; renderCalendar(); });
+  panel.querySelectorAll("[data-date]").forEach((button) => button.onclick = () => { applyDate(button.dataset.date); closeDatePicker({ restoreFocus: true }); });
+  panel.querySelectorAll("[data-shift]").forEach((button) => button.onclick = (ev) => { ev.stopPropagation(); const shiftVal = button.dataset.shift; const d = new Date(year, month - 1 + Number(shiftVal), 1); calendarMonth = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}`; renderCalendar(`[data-shift="${shiftVal}"]`); });
   const latestBtn = panel.querySelector("[data-jump-latest]");
-  if (latestBtn) latestBtn.onclick = () => { applyDate(latest); closeDatePicker(); };
+  if (latestBtn) latestBtn.onclick = () => { applyDate(latest); closeDatePicker({ restoreFocus: true }); };
+  if (focusSelector) panel.querySelector(focusSelector)?.focus();
 }
 
 function renderModuleNav() { $("module-nav").innerHTML = Object.entries(MODULES).filter(([key]) => !HIDDEN_NAV_MODULES.has(key)).map(([key, label]) => `<button class="${key === activeModule ? "active" : ""}" data-module="${key}">${label}</button>`).join(""); $("module-nav").querySelectorAll("button").forEach((b) => b.onclick = () => { activeModule = b.dataset.module; renderModuleNav(); renderModule(); }); }
@@ -70,12 +71,13 @@ function loadCapitalContext(date){const all=window.QUANT_DASHBOARD_CAPITAL_CONTE
 async function loadCapital(date) {
   try {
     const loaded = await loadCapitalContext(date);
-    if ($("date-select").value !== date) return;
+    if (activeModule !== "capital" || $("date-select").value !== date) return;
+    if (!loaded) throw new Error(`缺少 ${date} 的资金观测数据`);
     capitalContext = loaded;
     renderCapital();
     renderCapitalEtf(capitalContext.etf);
   } catch (error) {
-    if ($("date-select").value !== date) return;
+    if (activeModule !== "capital" || $("date-select").value !== date) return;
     if ($("capital-scan-meta")) $("capital-scan-meta").textContent = "当前日期尚未发布资金观测数据";
     $("capital-sector-table").innerHTML = "";
     $("capital-sector-detail").innerHTML = `<p class="muted">${esc(error.message)}</p>`;
@@ -151,7 +153,7 @@ function renderSignals(){const s=signalsContext.summary,rows=signalsContext.sign
 function vcpStatus(value) { const labels={TRIGGERED:"已触发",MATURE:"成熟",FORMING:"形成中",EARLY:"早期观察",RISK_BLOCKED:"风险阻断",TREND_REBUILD:"趋势重建中"}; return `<span class="status-pill status-${String(value||"").toLowerCase().replaceAll("_","-")}">${labels[value]||esc(value||"—")}</span>`; }
 function vcpNumber(value, digits=1) { const n=Number(value); return Number.isFinite(n)?n.toFixed(digits):"—"; }
 function loadVcpContext(date) { const contexts=window.QUANT_DASHBOARD_VCP_CONTEXTS||{}; if(contexts[date])return Promise.resolve(contexts[date]); return new Promise((resolve,reject)=>{const script=document.createElement("script");script.src=`data/${monthPath(date)}/vcp_context_${date}.js`;script.onload=()=>{const value=(window.QUANT_DASHBOARD_VCP_CONTEXTS||{})[date];script.remove();resolve(value);};script.onerror=()=>reject(new Error(`未找到 ${date} 的 Bloom VCP 数据，请先生成 Bloom 输出和面板数据包。`));document.head.appendChild(script);}); }
-async function loadVcp(date) { try { vcpContext=await loadVcpContext(date); if(!vcpContext)throw new Error(`缺少 ${date} 的 VCP 数据`); $("load-error").classList.add("hidden"); renderVcp(); } catch(error) { $("vcp-meta").textContent="当前日期尚未发布 VCP 结构数据"; $("vcp-summary").innerHTML=""; $("vcp-table").innerHTML=""; $("vcp-detail").innerHTML=`<p class="muted">${esc(error.message)}</p>`; } }
+async function loadVcp(date) { try { const loaded=await loadVcpContext(date); if(activeModule!=="vcp"||$("date-select").value!==date)return; if(!loaded)throw new Error(`缺少 ${date} 的 VCP 数据`); vcpContext=loaded; $("load-error").classList.add("hidden"); renderVcp(); } catch(error) { if(activeModule!=="vcp"||$("date-select").value!==date)return; $("vcp-meta").textContent="当前日期尚未发布 VCP 结构数据"; $("vcp-summary").innerHTML=""; $("vcp-table").innerHTML=""; $("vcp-detail").innerHTML=`<p class="muted">${esc(error.message)}</p>`; } }
 function renderVcp() { const summary=vcpContext.summary||{}, rows=vcpContext.candidates||[], status=summary.status_dist||{}; $("vcp-meta").textContent=`数据日期 ${vcpContext.meta.run_date} · 来源 ${vcpContext.meta.source} · 活跃结构 ${rows.length} 只`; $("vcp-summary").innerHTML=[["已触发",status.TRIGGERED||0],["结构成熟",status.MATURE||0],["形成中",status.FORMING||0],["风险阻断",status.RISK_BLOCKED||0]].map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join(""); const filters=[["ALL","全部"],["TRIGGERED","已触发"],["MATURE","成熟"],["FORMING","形成中"],["EARLY","早期"],["RISK_BLOCKED","风险阻断"]]; $("vcp-filters").innerHTML=filters.map(([key,label])=>`<button class="${key===vcpFilter?"active":""}" data-filter="${key}">${label}</button>`).join(""); $("vcp-filters").querySelectorAll("button").forEach((button)=>button.onclick=()=>{vcpFilter=button.dataset.filter;renderVcp();}); const filtered=vcpFilter==="ALL"?rows:rows.filter((row)=>row.bloom_status===vcpFilter); $("vcp-filter-note").textContent=`显示 ${filtered.length}/${rows.length} 只活跃结构`; if(!filtered.some((row)=>row.code===vcpSelectedCode))vcpSelectedCode=filtered[0]?.code; $("vcp-table").innerHTML=`<thead><tr><th>标的</th><th>结构</th><th>Bloom 状态</th><th>买点</th><th>结构分</th><th>风险</th><th>距 Pivot</th></tr></thead><tbody>${filtered.map((row)=>`<tr class="vcp-table-row ${row.code===vcpSelectedCode?"selected":""}" data-code="${esc(row.code)}"><td><b>${esc(row.name)}</b><br><span class="vcp-list-note">${esc(row.code)}</span></td><td>${esc(row.model2_stage||"—")}</td><td>${vcpStatus(row.bloom_status)}</td><td>${esc(row.model2_setup_signal||"—")}</td><td>${vcpNumber(row.structure_score,0)}</td><td class="risk-${String(row.risk_level||"").toLowerCase()}">${esc(row.risk_level||"—")}</td><td>${vcpNumber(row.pivot_distance)}%</td></tr>`).join("")||"<tr><td colspan='7' class='muted'>该筛选条件下没有活跃结构</td></tr>"}</tbody>`; $("vcp-table").querySelectorAll("tbody tr[data-code]").forEach((tr)=>tr.onclick=()=>{vcpSelectedCode=tr.dataset.code;renderVcp();}); renderVcpDetail(filtered.find((row)=>row.code===vcpSelectedCode)); }
 function renderVcpDetail(row) { if(!row){$("vcp-detail").innerHTML="<p class='muted'>请选择一只结构标的</p>";return;} const metric=(label,value)=>`<div class="vcp-metric"><span>${label}</span><b>${value}</b></div>`; const flags=[...new Set(String(row.structure_risk_flags||"").split(";").filter(Boolean))].map(signalRiskLabel); $("vcp-detail").innerHTML=`<p class="section-label">结构详情</p><h3>${esc(row.name)} <span class="muted">${esc(row.code)}</span></h3>${vcpStatus(row.bloom_status)}<div class="vcp-metrics">${metric("结构阶段",esc(row.model2_stage||"—"))}${metric("结构评分",vcpNumber(row.structure_score,0))}${metric("当前价格",vcpNumber(row.close,2))}${metric("距 MA20",`${vcpNumber(row.distance_ma20)}%`)}${metric("距 Pivot",`${vcpNumber(row.pivot_distance)}%`)}${metric("缩量系数",`${vcpNumber(row.volume_dry_up,2)}x`)}${metric("收缩轮次",esc(row.contraction_count||"—"))}${metric("跟踪天数",esc(row.days_tracked||"—"))}</div><h4>关键位置</h4><p>Pivot ${vcpNumber(row.pivot_price,2)} · 支撑 ${vcpNumber(row.support_price,2)} · 失效 ${vcpNumber(row.invalid_price,2)}</p><h4>收缩与量能</h4><p>${esc(row.contraction_pcts||"暂无收缩数据")}<br><span class="muted">${esc(row.contraction_days||"")} · ${esc(row.volume_pattern||"—")}</span></p><h4>观察与风险</h4><p>${esc(row.watch_reason||"—")}</p><p class="muted">${esc(row.next_watch_point||"")}</p>${flags.length?`<div class="vcp-flags">${flags.map((flag)=>`<span>${esc(flag)}</span>`).join("")}</div>`:""}${row.llm_insight?`<h4>Bloom 解读</h4><p>${esc(row.llm_insight)}</p>`:""}`; }
 function vcpVolume(value){const n=Number(value);return Number.isFinite(n)?n.toLocaleString("zh-CN",{maximumFractionDigits:0}):"—";}
@@ -939,19 +941,23 @@ function renderSectors() {
   renderMatrix();
 }
 function loadContext(date) { const contexts=window.QUANT_DASHBOARD_MARKET_CONTEXTS||{}; if(contexts[date])return Promise.resolve(contexts[date]); return new Promise((resolve,reject)=>{const script=document.createElement("script");script.src=`data/${monthPath(date)}/market_context_${date}.js`;script.onload=()=>{const value=(window.QUANT_DASHBOARD_MARKET_CONTEXTS||{})[date];script.remove();resolve(value);};script.onerror=()=>reject(new Error(`无法加载 ${date} 的市场数据`));document.head.appendChild(script);}); }
-async function load(date){try{context=await loadContext(date);if(!context)throw new Error(`缺少 ${date} 的市场数据`);$("load-error").classList.add("hidden");renderState();renderDailyMainline();renderIndexes();renderSectors();}catch(error){const n=$("load-error");n.textContent=error.message;n.classList.remove("hidden");}}
-function main(){const params=new URLSearchParams(window.location.search),urlMod=params.get("module"),urlDate=params.get("date");if(urlMod&&MODULES[urlMod])activeModule=urlMod;const data=window.QUANT_DASHBOARD_INDEX?.market;if(!data?.latest){const n=$("load-error");n.textContent="尚未生成市场展示数据，请先运行市场模块。";n.classList.remove("hidden");return;}const s=$("date-select");s.innerHTML=data.available.slice().sort().reverse().map((v)=>`<option value="${v}">${v}</option>`).join("");s.value=urlDate&&data.available.includes(urlDate)?urlDate:data.latest;s.onchange=()=>applyDate(s.value);$("date-prev").onclick=()=>stepDate(-1);$("date-next").onclick=()=>stepDate(1);$("date-picker-toggle").onclick=(ev)=>{ev.stopPropagation();const panel=$("date-picker-panel"),hidden=panel.classList.toggle("hidden");$("date-picker-toggle").setAttribute("aria-expanded",String(!hidden));if(!hidden){calendarMonth=`20${s.value.slice(0,4)}`;renderCalendar();}};document.addEventListener("click",(ev)=>{const ctrl=$("date-control");if(ctrl&&!ctrl.contains(ev.target))closeDatePicker();});document.addEventListener("keydown",(ev)=>{if(ev.key==="Escape")closeDatePicker();});$("state-help-toggle").onclick=()=>{const rules=$("state-rules"), open=rules.classList.toggle("hidden"); $("state-help-toggle").setAttribute("aria-expanded", String(!open));};renderCalendar();applyDate(s.value);renderModuleNav();renderModule();}main();
+async function load(date){try{const loaded=await loadContext(date);if(activeModule!=="market"||$("date-select").value!==date)return;if(!loaded)throw new Error(`缺少 ${date} 的市场数据`);context=loaded;$("load-error").classList.add("hidden");renderState();renderDailyMainline();renderIndexes();renderSectors();}catch(error){if(activeModule!=="market"||$("date-select").value!==date)return;const n=$("load-error");n.textContent=error.message;n.classList.remove("hidden");}}
+function main(){const params=new URLSearchParams(window.location.search),urlMod=params.get("module"),urlDate=params.get("date");if(urlMod&&MODULES[urlMod])activeModule=urlMod;const data=window.QUANT_DASHBOARD_INDEX?.market;if(!data?.latest){const n=$("load-error");n.textContent="尚未生成市场展示数据，请先运行市场模块。";n.classList.remove("hidden");return;}const s=$("date-select");s.innerHTML=data.available.slice().sort().reverse().map((v)=>`<option value="${v}">${v}</option>`).join("");s.value=urlDate&&data.available.includes(urlDate)?urlDate:data.latest;s.onchange=()=>applyDate(s.value);$("date-prev").onclick=()=>stepDate(-1);$("date-next").onclick=()=>stepDate(1);$("date-picker-toggle").onclick=(ev)=>{ev.stopPropagation();const panel=$("date-picker-panel"),hidden=panel.classList.toggle("hidden");$("date-picker-toggle").setAttribute("aria-expanded",String(!hidden));if(!hidden){calendarMonth=`20${s.value.slice(0,4)}`;renderCalendar();}};document.addEventListener("click",(ev)=>{const ctrl=$("date-control");if(ctrl&&!ctrl.contains(ev.target))closeDatePicker();});document.addEventListener("keydown",(ev)=>{if(ev.key==="Escape")closeDatePicker({ restoreFocus: true });});$("state-help-toggle").onclick=()=>{const rules=$("state-rules"), open=rules.classList.toggle("hidden"); $("state-help-toggle").setAttribute("aria-expanded", String(!open));};renderCalendar();applyDate(s.value);renderModuleNav();renderModule();}main();
 
 function signalTypeLabel(value) {
   return {PULLBACK_BUY:"回踩买点",BREAKOUT_BUY:"突破买点",RETEST_BUY:"回踩确认"}[value] || value || "—";
 }
 async function loadSignals(date) {
   try {
-    signalsContext = await loadSignalsContext(date);
+    const loaded = await loadSignalsContext(date);
+    if (activeModule !== "signals" || $("date-select").value !== date) return;
+    if (!loaded) throw new Error(`缺少 ${date} 的信号发现数据`);
+    signalsContext = loaded;
     signalsFilter = "ALL";
     signalsSelectedCode = null;
     renderSignals();
   } catch (error) {
+    if (activeModule !== "signals" || $("date-select").value !== date) return;
     $("signals-meta").textContent = "当前日期尚未发布信号发现数据";
     $("signals-summary").innerHTML = "";
     $("signals-table").innerHTML = "";
@@ -1041,8 +1047,9 @@ function renderSignalDetail(row){
   const closeP=num(row.close),ma20P=num(row.MA20),pivotP=num(row.pivot_price),supP=num(row.support_price),invP=num(row.invalid_price);
   const trigLo=num(row.trigger_price_low),trigHi=num(row.trigger_price_high),idealLo=num(row.ideal_price_low),idealHi=num(row.ideal_price_high);
   const distInvVal=closeP&&invP?((invP/closeP-1)*100):null;
-  const distInvText=distInvVal!=null?`距失效 ${distInvVal>0?"+":""}${distInvVal.toFixed(1)}%`:"";
-  const distPivotVal=closeP&&pivotP?((pivotP/closeP-1)*100):null;
+  const distInvText=distInvVal!=null?(distInvVal<=0?`回撤至失效 ${distInvVal.toFixed(1)}%`:`低于失效 ${((closeP/invP-1)*100).toFixed(1)}%`):"";
+  const rawPivotDist=row.pivot_distance!=null&&row.pivot_distance!==""&&Number.isFinite(Number(row.pivot_distance))?Number(row.pivot_distance):null;
+  const distPivotVal=rawPivotDist!=null?rawPivotDist:(closeP&&pivotP?((closeP/pivotP-1)*100):null);
   const distPivotText=distPivotVal!=null?`距Pivot ${distPivotVal>0?"+":""}${distPivotVal.toFixed(1)}%`:"";
   const ladderMeta=[distInvText,distPivotText].filter(Boolean).join(" · ");
   const buildPriceLadder=()=>{
@@ -1233,8 +1240,8 @@ function loadBacktestContext(date) {
   });
 }
 async function loadBacktest(date) {
-  try { backtestContext = await loadBacktestContext(date); if (!backtestContext) throw new Error(`缺少 ${date} 的回测数据`); const windows=backtestContext.sample_windows||[]; if(windows.length&&!windows.some(row=>row.id===backtestSampleWindow))backtestSampleWindow=backtestContext.meta?.default_sample_window||windows[0].id; const structure=backtestContext.structure_evaluation||{}, structureWindows=structure.sample_windows||[]; if(structureWindows.length&&!structureWindows.some(row=>row.id===backtestStructureWindow))backtestStructureWindow=structure.default_sample_window||structureWindows[0].id; backtestStructurePage=1; renderBacktest(); }
-  catch (error) { $("backtest-meta").textContent = "当前日期尚未发布回测数据"; $("backtest-summary").innerHTML = ""; $("backtest-window-tabs").innerHTML = ""; $("backtest-table").innerHTML = `<caption class="muted">${esc(error.message)}</caption>`; ["backtest-structure-summary", "backtest-structure-filters", "backtest-structure-window-tabs", "backtest-structure-table", "backtest-structure-pagination", "backtest-structure-stage-table", "backtest-lifecycle-summary", "backtest-lifecycle-setup-table", "backtest-lifecycle-grade-table", "backtest-lifecycle-maturity-table", "backtest-lifecycle-table", "backtest-event-table", "backtest-grade-table", "backtest-maturity-table", "backtest-condition-table"].forEach((id) => $(id).innerHTML = ""); }
+  try { const loaded = await loadBacktestContext(date); if (activeModule !== "backtest" || $("date-select").value !== date) return; if (!loaded) throw new Error(`缺少 ${date} 的回测数据`); backtestContext = loaded; const windows=backtestContext.sample_windows||[]; if(windows.length&&!windows.some(row=>row.id===backtestSampleWindow))backtestSampleWindow=backtestContext.meta?.default_sample_window||windows[0].id; const structure=backtestContext.structure_evaluation||{}, structureWindows=structure.sample_windows||[]; if(structureWindows.length&&!structureWindows.some(row=>row.id===backtestStructureWindow))backtestStructureWindow=structure.default_sample_window||structureWindows[0].id; backtestStructurePage=1; renderBacktest(); }
+  catch (error) { if (activeModule !== "backtest" || $("date-select").value !== date) return; $("backtest-meta").textContent = "当前日期尚未发布回测数据"; $("backtest-summary").innerHTML = ""; $("backtest-window-tabs").innerHTML = ""; $("backtest-table").innerHTML = `<caption class="muted">${esc(error.message)}</caption>`; ["backtest-structure-summary", "backtest-structure-filters", "backtest-structure-window-tabs", "backtest-structure-table", "backtest-structure-pagination", "backtest-structure-stage-table", "backtest-lifecycle-summary", "backtest-lifecycle-setup-table", "backtest-lifecycle-grade-table", "backtest-lifecycle-maturity-table", "backtest-lifecycle-table", "backtest-event-table", "backtest-grade-table", "backtest-maturity-table", "backtest-condition-table"].forEach((id) => $(id).innerHTML = ""); }
 }
 function backtestReturn(value) {
   if (value == null) return `<span class="backtest-pending">—</span>`;
@@ -1412,8 +1419,8 @@ function loadValuationContext(date) {
   });
 }
 async function loadValuation(date) {
-  try { valuationContext = window.QUANT_DASHBOARD_VALUATION_CATALOG || window.QUANT_DASHBOARD_VALUATION_LATEST || await loadValuationContext(date); renderValuation(); }
-  catch (error) { $("valuation-meta").textContent = "当前日期尚未发布已验证估值"; $("valuation-summary").innerHTML = ""; $("valuation-table").innerHTML = `<caption class="muted">${esc(error.message)}</caption>`; }
+  try { const loaded = window.QUANT_DASHBOARD_VALUATION_CATALOG || window.QUANT_DASHBOARD_VALUATION_LATEST || await loadValuationContext(date); if (activeModule !== "valuation") return; valuationContext = loaded; renderValuation(); }
+  catch (error) { if (activeModule !== "valuation") return; $("valuation-meta").textContent = "当前日期尚未发布已验证估值"; $("valuation-summary").innerHTML = ""; $("valuation-table").innerHTML = `<caption class="muted">${esc(error.message)}</caption>`; }
 }
 function valuationNumber(value, digits = 2) { const n = Number(value); return Number.isFinite(n) ? n.toFixed(digits) : "—"; }
 function renderValuation() {

@@ -58,7 +58,7 @@
     "core_catalyst_lookback_days": 4,
     "llm_max_tokens": 12000,
     "llm_timeout_seconds": 120,
-    "llm_max_retries": 3
+    "llm_max_retries": 2
   },
   "state_thresholds": {
     "offensive": {"trend_min": 65, "breadth_min": 60, "volatility_max": 60, "rotation_max": 45},

@@ -1577,11 +1577,13 @@ def call_daily_mainline_analysis(as_of: str, candidates: dict, news: dict) -> di
         "你是A股盘后主线归纳器。只能依据输入的当日行情候选和妙想资讯证据，归纳一条今日盘面主线。"
         "行情观察窗口只有今天：优先归纳各类别当日涨幅靠前、上涨扩散明显的板块与核心个股。"
         "只使用当日涨幅、当日RPS、上涨覆盖及当日量能判断强势；不要要求5/20日趋势或均线位置良好。"
+        "先用行情判断哪些方向走强，再独立查证是否存在早于盘面反应的具体驱动事件。"
         "主线围绕今日最强板块的交易焦点，可为单一明显强板块，也可为多个板块的同链共振。"
         "只需从候选中找到最有解释力的一组，不要求所有强势方向受同一事件驱动；"
         "行业与概念的同链共振（如种植业与种业）可构成一组，其他无关方向不否决该组。"
         "若没有明显强板块，或可靠资讯无法解释今日强势方向，status必须为unclear。"
-        "unclear时说明是盘面分散还是催化待核验，不得把缺少催化说成没有强势方向；不要填入与领涨组无关的核心事件。"
+        "unclear时将name、core_event填为空字符串，在narrative_logic说明强势方向和催化证据缺口，"
+        "或说明盘面为何分散。不要强行给各自走强的方向归纳共同事件。"
         "行业与概念分别看当日相对涨幅优先级；daily_score中的类别内百分位不能跨类别当作统一强弱排名。"
         "不得仅因某条资讯更容易命名而忽略今天更强的板块。过去消息仅用于核验今天异动的原因。"
         "status=clear时，从候选block_id中选择1至6个strong_block_ids，从候选股票代码中选择2至6个strong_stock_codes；"
@@ -1589,7 +1591,8 @@ def call_daily_mainline_analysis(as_of: str, candidates: dict, news: dict) -> di
         "从资讯标题中原样选择1至3个evidence_titles，第一条必须满足core_eligible=true，core_event只能概括第一条证据。"
         "core_timing_basis=article_pre_open表示文章本身盘前可知；reported_prior_event表示文章虽在盘中或盘后发布，但正文明确记载了event_date发生的更早事件，"
         "此时core_event只能概括该明确日期附近的事件动作，不能概括文章发布后的盘面结果。phase=unknown不得承担核心催化，"
-        "不得把盘中或收盘后才发生的消息倒推为启动原因。name采用‘共同母题+当日交易焦点’的4至24字中性名称，"
+        "不得把盘中或收盘后才发生的消息倒推为启动原因。盘中涨跌、板块排名和涨跌停只用于说明盘面反应，不能写入core_event。"
+        "clear时name采用‘共同母题+当日交易焦点’的4至24字中性名称，"
         "不得使用引爆、狂欢、全面爆发、主升、掀起涨停潮等情绪化或趋势预测表达；core_event用一句话概括一项主要事件，其他事件只能作为辅助催化；"
         "narrative_logic用80至180字写清‘事件→预期变化→受益环节→盘面响应’，保持客观克制。"
         "不得使用候选之外的板块或股票，不得使用资讯之外的事件和数字，不得提供买卖、仓位、涨跌预测。"
@@ -1597,12 +1600,13 @@ def call_daily_mainline_analysis(as_of: str, candidates: dict, news: dict) -> di
     )
     payload = {"trade_date": as_of, "qualified_block_count": candidates["qualified_count"], "block_candidates": block_payload, "stock_candidates": stock_payload, "news_evidence": news["items"]}
     last_error = "unknown"
+    retry_feedback = ""
     thinking_mode = settings.get("thinking", "enabled")
     fallback_thinking = settings.get("fallback_thinking", "disabled")
     for _ in range(int(settings["llm_max_retries"])):
         try:
             url, headers, body = endpoint.request_args({
-                "messages": [{"role": "system", "content": system_prompt}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
+                "messages": [{"role": "system", "content": system_prompt + retry_feedback}, {"role": "user", "content": json.dumps(payload, ensure_ascii=False)}],
                 "thinking": {"type": thinking_mode}, "temperature": 0.1,
                 "max_tokens": int(settings["llm_max_tokens"]), "response_format": {"type": "json_object"}, "stream": False,
             })
@@ -1636,11 +1640,9 @@ def call_daily_mainline_analysis(as_of: str, candidates: dict, news: dict) -> di
                 linked_stocks, uncovered_ids = link_mainline_stocks(block_ids, stock_codes, block_map, stock_map)
                 if uncovered_ids:
                     raise ValueError("expanded blocks lack representative stocks: " + ", ".join(sorted(uncovered_ids)))
-            name, core_event, logic = (str(parsed.get(key) or "").strip() for key in ("name", "core_event", "narrative_logic"))
-            if not name or not core_event or not logic:
-                raise ValueError("mainline text fields are incomplete")
-            if not 4 <= len(name) <= 24 or any(term in name for term in ("引爆", "狂欢", "全面爆发", "主升", "掀起", "暴涨", "涨停潮")):
-                raise ValueError("mainline name is not neutral and concise")
+            logic = str(parsed.get("narrative_logic") or "").strip()
+            if not logic:
+                raise ValueError("narrative_logic is required for both clear and unclear")
             if parsed["status"] == "unclear":
                 result = daily_mainline_fallback(candidates, news, "")
                 result.update({"status": "unclear", "name": "当日事件主线待确认",
@@ -1650,6 +1652,13 @@ def call_daily_mainline_analysis(as_of: str, candidates: dict, news: dict) -> di
                         ("title", "date", "source", "event_date", "core_timing_basis")} for item in titles],
                     "provider": endpoint.provider, "model": model, "thinking_mode": thinking_mode})
                 return result
+            name, core_event = (str(parsed.get(key) or "").strip() for key in ("name", "core_event"))
+            if not name or not core_event:
+                raise ValueError("clear requires a name and a concrete core_event")
+            if re.search(r"涨跌停|涨停|跌停|涨幅居前|跌幅居前|逆势领涨|指数.{0,8}(?:回调|收跌|收涨|下跌|上涨)", core_event):
+                raise ValueError("core_event describes market price action rather than a catalyst")
+            if not 4 <= len(name) <= 24 or any(term in name for term in ("引爆", "狂欢", "全面爆发", "主升", "掀起", "暴涨", "涨停潮")):
+                raise ValueError("mainline name is not neutral and concise")
             return {
                 "status": parsed["status"], "name": name if parsed["status"] == "clear" else "当日无清晰主线",
                 "core_event": core_event, "narrative_logic": logic,
@@ -1661,6 +1670,8 @@ def call_daily_mainline_analysis(as_of: str, candidates: dict, news: dict) -> di
             }
         except Exception as exc:
             last_error = str(exc)[:300]
+            if isinstance(exc, ValueError):
+                retry_feedback = f"上次输出未通过校验：{last_error}。请按证据重新判断；催化不足时返回unclear。"
             if thinking_mode != fallback_thinking and completion_requires_nonthinking_retry(exc):
                 thinking_mode = fallback_thinking
     print(f"[market_regime] 今日主线归纳失败（{model}）: {last_error}", file=sys.stderr)

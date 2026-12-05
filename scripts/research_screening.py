@@ -20,7 +20,7 @@ from scripts.research_rps import select_pool_rps
 from scripts.shared import PROJECT_ROOT, expected_trade_date, normalize_date_arg
 
 
-VERSION = 'manual_preselection_v2'
+VERSION = 'manual_preselection_v3'
 SCORE_MIN = 65
 SECTOR_SESSIONS = 3
 SECTOR_RANK_LIMIT = 0.25
@@ -29,6 +29,8 @@ SECTOR_MAX_PER_INDUSTRY = 2
 SECTOR_MAX_TOTAL = 6
 MAINLINE_MAX_TOTAL = 6
 BUY_SIGNALS = {'PULLBACK_BUY', 'BREAKOUT_BUY', 'RETEST_BUY'}
+SIGNAL_WINDOW_SCHEMA = 'signal_window_v1'
+WINDOW_SOURCES = {'ACCUMULATION': '蓄力窗口', 'BREAKOUT': '突破中', 'RETEST': '回踩窗口'}
 BLOCKED_BLOOM = {'RISK_BLOCKED', 'DATA_ISSUE', 'INVALID', 'EXIT'}
 DECISIONS = {'重点研究', '条件观察', '突破/强势后跟踪', '待核'}
 REVIEW_FIELDS = ('code', 'wave_start', 'price_volume', 'support_supply',
@@ -118,7 +120,7 @@ def regular_exclusion(code, pool, quant, bloom, held, risk_rules):
     return None
 
 
-def _fact_row(code, q, b, plans, origins, groups, exclusion, held, risk_rules):
+def _fact_row(code, q, b, plans, origins, groups, exclusion, held, risk_rules, *, window_schema):
     details = q.get('structure_score_details') or {}
     impulse = details.get('impulse') or {}
     quality = details.get('contraction_quality') or {}
@@ -146,8 +148,11 @@ def _fact_row(code, q, b, plans, origins, groups, exclusion, held, risk_rules):
         'contraction_group': q.get('contraction_group') or [],
         'breakout_date': q.get('structure_breakout_date'),
         'frozen_breakout_score': q.get('structure_breakout_score'),
-        'setup_signal': q.get('setup_signal'), 'setup_quality': q.get('setup_quality'),
-        'plans': plans, 'bloom_status': b.get('bloom_status'),
+        'setup_signal': None if window_schema else q.get('setup_signal'),
+        'setup_quality': None if window_schema else q.get('setup_quality'),
+        'plans': [] if window_schema else plans,
+        'signal_windows': plans if window_schema else [],
+        'bloom_status': b.get('bloom_status'),
         'adjustment_status': q.get('adjustment_status'),
         'structure_risk_flags': q.get('structure_risk_flags') or [],
         'regular_exclusion': exclusion,
@@ -219,21 +224,31 @@ def select_sector_supplement(sector_history, pool, strengths, quant, existing, e
 
 
 def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_date,
+                       signal_schema=None,
                        followups=None, deferred_codes=(), extra_codes=(), held_codes=(),
                        risk_rules=None, provenance=None, sector_history=None, mainline=None):
     pool, held = set(pool_codes), set(held_codes)
     followups, risk_rules = followups or {}, risk_rules or {}
     deferred, extra = set(deferred_codes), set(extra_codes)
     excluded = lambda code: regular_exclusion(code, pool, quant, bloom, held, risk_rules)
+    window_schema = signal_schema == SIGNAL_WINDOW_SCHEMA
     raw = {
         '结构分': {c for c, q in quant.items() if prebreak(q)
                    and number(q.get('structure_score')) is not None
                    and number(q['structure_score']) >= SCORE_MIN},
-        '当日买点': {c for c, q in quant.items() if q.get('setup_signal') in BUY_SIGNALS},
-        '次日计划': set(plans),
         '成熟结构': {c for c, q in quant.items() if prebreak(q)
                      and q.get('structure_stage') in {'VCP_MATURE', 'VCP_TIGHT'}},
     }
+    if window_schema:
+        raw.update({label: set() for label in WINDOW_SOURCES.values()})
+        for code, records in plans.items():
+            for record in records:
+                label = WINDOW_SOURCES.get(record.get('signal_type'))
+                if label:
+                    raw[label].add(code)
+    else:
+        raw['当日买点'] = {c for c, q in quant.items() if q.get('setup_signal') in BUY_SIGNALS}
+        raw['次日计划'] = set(plans)
     sources = {name: {c for c in codes if excluded(c) is None}
                for name, codes in raw.items()}
     quantitative = set().union(*sources.values())
@@ -298,7 +313,7 @@ def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_d
                   ('component_supplement', component), ('rps', rps_codes),
                   ('sector_supplement', sector), ('mainline_supplement', mainline_codes)] if code in codes]
         row = _fact_row(code, quant.get(code) or {}, bloom.get(code) or {}, plans.get(code) or [],
-                        origins, groups, excluded(code), held, risk_rules)
+                        origins, groups, excluded(code), held, risk_rules, window_schema=window_schema)
         row['selected_for_chart'] = code in selected
         row['sector_name'] = strengths.get(code, {}).get('sw_l2_name') or None
         row['prior_followup'] = followups.get(code)
@@ -306,7 +321,7 @@ def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_d
     chart_codes = [r['code'] for r in records
                    if r['code'] in original and r['route'] != 'HOLDING_REVIEW'] + sector_order + mainline_order
     return {
-        'version': VERSION, 'analysis_date': analysis_date,
+        'version': VERSION, 'analysis_date': analysis_date, 'signal_schema': signal_schema,
         'purpose': '量化预筛的看图对象，不是研究重点、买点或交易授权',
         'provenance': provenance or {},
         'groups': {'quantitative': sorted(quantitative), 'component_supplement': sorted(component),
@@ -529,11 +544,11 @@ def load_inputs(root, date, followups_path=None, deferred_codes=None, extra_code
             raise ValueError('分析日Quant/Bloom/Signal Plan权威文档不齐，不回退其他日期')
         documents = {}
         for module in required:
-            row = conn.execute('select module,trade_date,payload_hash,strategy_version from strategy_documents where document_id=?', (ids[module],)).fetchone()
+            row = conn.execute('select module,trade_date,payload_hash,strategy_version,schema_name from strategy_documents where document_id=?', (ids[module],)).fetchone()
             if not row or row[:2] != (module, date):
                 raise ValueError('权威文档日期或模块不一致')
             documents[module] = {'document_id': ids[module], 'trade_date': date,
-                                 'payload_hash': row[2], 'strategy_version': row[3]}
+                                 'payload_hash': row[2], 'strategy_version': row[3], 'schema_name': row[4]}
         values = {}
         for table, module in [('vcp_structure_snapshots', 'quant'), ('bloom_daily_snapshots', 'bloom')]:
             values[module] = {}
@@ -552,6 +567,7 @@ def load_inputs(root, date, followups_path=None, deferred_codes=None, extra_code
     return {
         'pool_codes': pool, 'strengths': {r['code']: r for r in strength_rows},
         'quant': values['quant'], 'bloom': values['bloom'], 'plans': dict(plans),
+        'signal_schema': documents['signal_plan']['schema_name'],
         'analysis_date': date, 'followups': followups, 'deferred_codes': deferred,
         'extra_codes': extra_codes, 'held_codes': held, 'risk_rules': risk,
         'sector_history': sector_history, 'mainline': mainline,
@@ -574,7 +590,7 @@ def write_package(selection, output):
     fields = ('code', 'name', 'selected_for_chart', 'sources', 'groups', 'route', 'sector_name',
               'structure_score', 'score_context', 'structure_stage', 'post_breakout_state',
               'score_components', 'impulse', 'contraction_quality', 'terminal_micro',
-              'setup_signal', 'setup_quality', 'plans', 'score_gaps', 'regular_exclusion')
+              'signal_windows', 'setup_signal', 'setup_quality', 'plans', 'score_gaps', 'regular_exclusion')
     with (output / 'facts.csv').open('x', encoding='utf-8-sig', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=fields)
         writer.writeheader()

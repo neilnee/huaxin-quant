@@ -130,6 +130,29 @@ class ResearchScreeningTests(unittest.TestCase):
                            plans={'000002': [{'target_quality': 'B'}]})
         self.assertEqual(result['groups']['quantitative'], ['000001', '000002', '000003'])
 
+    def test_window_sources_replace_legacy_buy_entries_and_keep_facts(self):
+        rows = {f'{i:06d}': quant(f'{i:06d}', 58) for i in range(1, 6)}
+        rows['000004']['setup_signal'] = 'BREAKOUT_BUY'
+        rows['000003']['post_breakout_state'] = 'POST_BREAKOUT_RETEST'
+        window = {'signal_type': 'RETEST', 'window_low': 12.0}
+        plans = {'000001': [{'signal_type': 'ACCUMULATION'}],
+                 '000002': [{'signal_type': 'BREAKOUT'}],
+                 '000003': [window],
+                 '000005': [{'signal_type': 'RETEST'}]}
+        result = selection(rows, plans=plans, signal_schema='signal_window_v1',
+                           held_codes={'000005'})
+        self.assertEqual(result['source_codes']['蓄力窗口'], ['000001'])
+        self.assertEqual(result['source_codes']['突破中'], ['000002'])
+        self.assertEqual(result['source_codes']['回踩窗口'], ['000003'])
+        self.assertNotIn('当日买点', result['source_codes'])
+        self.assertNotIn('次日计划', result['source_codes'])
+        self.assertEqual(result['source_exclusions']['回踩窗口'], {'000005': '持仓'})
+        self.assertEqual(result['chart_review_codes'], ['000001', '000002', '000003'])
+        self.assertEqual(result['records'][2]['signal_windows'], [window])
+
+        empty = selection(rows, signal_schema='signal_window_v1')
+        self.assertEqual(empty['chart_review_codes'], [])
+
     def test_rps_is_pool_bounded_independent_and_not_refilled_for_holdings(self):
         pool = [f'{i:06d}' for i in range(1, 13)]
         strengths = {c: {'rps5_market': i, 'rps20_market': i} for i, c in enumerate(pool)}

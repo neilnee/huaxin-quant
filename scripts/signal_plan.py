@@ -51,12 +51,14 @@ SIGNAL_LABELS = {
     "ACCUMULATION": "蓄力窗口",
     "BREAKOUT": "突破中",
     "RETEST": "回踩窗口",
+    "DATA_PENDING": "数据待确认",
 }
 
 WINDOW_KIND_LABELS = {
     "ACCUMULATION_WINDOW": "蓄力观察窗口",
     "ROLLING_RETEST_REF": "滚动回踩参考窗口",
     "RETEST_WINDOW": "突破回踩承接窗口",
+    "DATA_PENDING": "窗口待前复权日线核验",
 }
 
 
@@ -836,14 +838,35 @@ def evaluate_breakout_or_retest(
     bo_date = str(row.get("structure_breakout_date") or "").strip()
     is_direct_limit_up_breakout = False
 
-    # Catch sealed limit-up breakouts across days when Model 2 kept PRE_BREAKOUT due to low volume
-    if state == "PRE_BREAKOUT":
-        lu_date = find_sealed_limit_up_breakout_date(row, df, pivot, full_cfg)
-        if lu_date:
+    # Require exact coverage of trade_date_iso before running the day-by-day state machine
+    df_walk = None
+    coverage_issue = (
+        f"点时前复权失败（{data_issue}），已禁用未复权原始日线" if data_issue else None
+    )
+    if df is not None and not df.empty:
+        if trade_date_iso:
+            exact_target = df.index[df["date"] == trade_date_iso].tolist()
+            if exact_target:
+                df_walk = df.iloc[:exact_target[-1] + 1].reset_index(drop=True)
+            else:
+                coverage_issue = coverage_issue or f"本地日线缺少目标交易日 {trade_date_iso}"
+        else:
+            df_walk = df.reset_index(drop=True)
+
+    # Unify sealed limit-up start across both PRE_BREAKOUT and Model 2 POST_BREAKOUT takeover
+    if df_walk is not None:
+        lu_date = find_sealed_limit_up_breakout_date(row, df_walk, pivot, full_cfg)
+        if state == "PRE_BREAKOUT":
+            if lu_date:
+                bo_date = lu_date
+                is_direct_limit_up_breakout = True
+            else:
+                return None, None
+        elif lu_date and (not bo_date or lu_date < bo_date):
             bo_date = lu_date
             is_direct_limit_up_breakout = True
-        else:
-            return None, None
+    elif state == "PRE_BREAKOUT":
+        return None, None
 
     eff_structure_score = safe_float(
         row.get("structure_breakout_score")
@@ -854,42 +877,39 @@ def evaluate_breakout_or_retest(
     if eff_structure_score < float(bo_cfg.get("min_structure_score", 55.0)):
         return None, "突破前结构分低于底线"
 
-    # Walk bars from breakout_date to trade_date_iso
-    if df is not None and not df.empty and bo_date:
-        matches = df.index[df["date"] == bo_date].tolist()
-        if not matches:
-            later = df.index[df["date"] >= bo_date].tolist()
-            bo_idx = later[0] if later else None
-        else:
+    # Exact match on breakout_date (never substitute the next trading day)
+    if df_walk is not None and bo_date:
+        matches = df_walk.index[df_walk["date"] == bo_date].tolist()
+        if matches:
             bo_idx = matches[0]
+        else:
+            bo_idx = None
+            coverage_issue = coverage_issue or f"本地日线缺少突破日 {bo_date}"
     else:
         bo_idx = None
+        coverage_issue = coverage_issue or "本地日线历史缺失"
 
-    if bo_idx is None or df is None or df.empty:
+    if bo_idx is None or df_walk is None or df_walk.empty:
         bo_days = int(safe_float(row.get("breakout_days"), 0))
         if bo_days == 0 or state == "POST_BREAKOUT_HOT":
-            sig_type = "BREAKOUT"
-            w_kind = "ROLLING_RETEST_REF"
+            intended_type = "BREAKOUT"
+            pending_label = "突破待确认"
         else:
             if close < pivot:
                 return None, "收盘跌破结构Pivot（缺日线待核验）"
-            sig_type = "RETEST"
-            w_kind = "RETEST_WINDOW"
-        issue_desc = (
-            f"点时前复权失败（{data_issue}），已禁用未复权原始日线"
-            if data_issue
-            else "本地日线历史缺失或未覆盖突破日"
-        )
+            intended_type = "RETEST"
+            pending_label = "回踩待确认"
+        issue_desc = coverage_issue or "本地日线历史缺失或未覆盖突破日"
         pending_facts = (
             [
-                make_fact("momentum", "突破推进", "待确认", "缺少前复权波段日线，未推算波段高点", "neutral"),
+                make_fact("momentum", "突破推进", "待确认", "缺少完整前复权波段日线，未推算波段高点", "neutral"),
                 make_fact("volume", "量能配合", "待确认", "缺少前复权日线量能序列", "neutral"),
-                make_fact("retention", "收盘留存", "待确认", "缺少突破日及后续日内高低价", "neutral"),
+                make_fact("retention", "收盘留存", "待确认", "缺少突破日或目标日高低价", "neutral"),
                 make_fact("structure", "结构底色", f"{eff_structure_score:.0f} 分", f"固定锚点 Pivot {fmt_price(pivot)} / 失效 {fmt_price(invalid_price)}", "good" if eff_structure_score >= 70 else "neutral"),
             ]
-            if sig_type == "BREAKOUT"
+            if intended_type == "BREAKOUT"
             else [
-                make_fact("retention", "突破成果保留", "待确认", "缺少前复权波段高点，不以现价替代", "neutral"),
+                make_fact("retention", "突破成果保留", "待确认", "缺少完整前复权波段高点，不以现价替代", "neutral"),
                 make_fact("volume", "回踩量能", "待确认", "缺少前复权突破与回踩量能序列", "neutral"),
                 make_fact("volatility", "回踩波动", "待确认", "缺少前复权日线 ATR14 基准", "neutral"),
                 make_fact("anchors", "固定结构锚点", f"Pivot {fmt_price(pivot)}", f"结构失效位 {fmt_price(invalid_price)} · 现价 {fmt_price(close)}", "neutral"),
@@ -897,11 +917,11 @@ def evaluate_breakout_or_retest(
         )
         return build_signal_record(
             row=row,
-            signal_type=sig_type,
+            signal_type="DATA_PENDING",
             structure_pivot=pivot,
             structure_invalid_price=invalid_price,
             has_window=False,
-            window_kind=w_kind,
+            window_kind="DATA_PENDING",
             window_low=None,
             window_high=None,
             window_days=max(1, bo_days),
@@ -909,11 +929,14 @@ def evaluate_breakout_or_retest(
             signal_facts=pending_facts,
             signal_evidence=[
                 f"{issue_desc}，仅保留策略库已核验的固定双锚点（Pivot {fmt_price(pivot)} / 失效位 {fmt_price(invalid_price)}）。",
-                "波段高点、回踩窗口区间与突破成果保留率均标为待确认，不使用现价或未复权原始行情替代。",
+                "波段高点、回踩窗口区间与突破成果保留率均标为待确认，不计入已确认突破/回踩窗口统计，也不使用现价或未复权行情替代。",
             ],
             window_rule_note=f"数据待确认（{issue_desc}）：固定结构锚点 Pivot {fmt_price(pivot)} / 失效位 {fmt_price(invalid_price)}，回踩窗口与成果保留率待补齐前复权日线后核验。",
             vol_stats=compute_volatility_stats(None),
             extra={
+                "signal_label_override": pending_label,
+                "pending_signal_type": intended_type,
+                "window_status": "PENDING_DATA",
                 "breakout_date": bo_date or trade_date_iso,
                 "breakout_days": bo_days,
                 "breakout_wave_days": None,
@@ -927,6 +950,8 @@ def evaluate_breakout_or_retest(
                 "structure_score_display": round_num(eff_structure_score, 2),
             },
         ), None
+
+    df = df_walk
 
     # Validate initial breakout bar quality (with limit-up exemption)
     bo_bar = df.iloc[bo_idx]
@@ -1281,7 +1306,9 @@ def build_signal_record(
         "strategy_version": STRATEGY_VERSION,
         "structure_anchor": structure_anchor(row),
         "signal_type": signal_type,
-        "signal_label": SIGNAL_LABELS.get(signal_type, signal_type),
+        "signal_label": extra.get("signal_label_override") or SIGNAL_LABELS.get(signal_type, signal_type),
+        "pending_signal_type": extra.get("pending_signal_type"),
+        "window_status": extra.get("window_status") or ("PENDING_DATA" if signal_type == "DATA_PENDING" else "ACTIVE"),
         "model2_stage": str(row.get("structure_stage") or ""),
         "post_breakout_state": post_breakout_state(row),
         "structure_score": structure_score_val,
@@ -1335,7 +1362,7 @@ def build_signal_record(
         "window_rule_note": window_rule_note,
         # Storage & read-only downstream compatibility keys (strategy_data_store.save_signal_plan)
         "setup_family": signal_type,
-        "plan_action": "ACTIVE" if signal_type == "BREAKOUT" else "WINDOW",
+        "plan_action": "PENDING_DATA" if signal_type == "DATA_PENDING" else ("ACTIVE" if signal_type == "BREAKOUT" else "WINDOW"),
         "setup_signal": signal_type,
         "target_quality": None,
         "invalid_price": round_price(structure_invalid_price),
@@ -1411,6 +1438,7 @@ def build_signal_plan(
         "ACCUMULATION": [item for item in signals if item["signal_type"] == "ACCUMULATION"],
         "BREAKOUT": [item for item in signals if item["signal_type"] == "BREAKOUT"],
         "RETEST": [item for item in signals if item["signal_type"] == "RETEST"],
+        "DATA_PENDING": [item for item in signals if item["signal_type"] == "DATA_PENDING"],
     }
 
     summary = {
@@ -1425,6 +1453,7 @@ def build_signal_plan(
         "accumulation_total": len(by_type["ACCUMULATION"]),
         "breakout_total": len(by_type["BREAKOUT"]),
         "retest_total": len(by_type["RETEST"]),
+        "pending_data_total": len(by_type["DATA_PENDING"]),
         "excluded_total": len(excluded),
         "adjustment_warnings": [
             {"code": code, "reason": msg} for code, msg in sorted(adjustment_errors.items())
@@ -1474,6 +1503,20 @@ def write_json_plan(date_yy: str, payload: dict) -> Path:
 def signal_table(rows: list[dict], signal_type: str, limit: int | None = None) -> list[str]:
     if limit is not None:
         rows = rows[:limit]
+    if signal_type == "DATA_PENDING":
+        lines = [
+            "| 代码 | 名称 | 结构分 | 现价 | 状态 | Pivot | 失效位 | 待确认原因 |",
+            "|---|---|---:|---:|---|---:|---:|---|",
+        ]
+        for r in rows:
+            lines.append(
+                f"| {r['code']} | {r['name']} | {fmt_price(r.get('structure_score'))} | "
+                f"{fmt_price(r.get('close'))} | {r.get('signal_label') or '数据待确认'} | "
+                f"{fmt_price(r.get('structure_pivot'))} | {fmt_price(r.get('structure_invalid_price'))} | "
+                f"{r.get('data_incomplete_reason') or '日线覆盖不足'} |"
+            )
+        return lines
+
     if signal_type == "BREAKOUT":
         lines = [
             "| 代码 | 名称 | 结构分 | 现价 | Pivot | 最高收盘 | 滚动回踩参考 | 失效位 | 说明 |",
@@ -1517,7 +1560,9 @@ def build_markdown(payload: dict) -> str:
         "",
         f"- 策略版本：{summary['strategy_version']}",
         f"- 输入 Quant：{summary['result_total']} 只（有效 VCP {summary['vcp_eligible_total']} 只）",
-        f"- 信号总数：{summary['signal_total']} 只（蓄力窗口 {summary['accumulation_total']} / 突破中 {summary['breakout_total']} / 回踩窗口 {summary['retest_total']}）",
+        f"- 信号总数：{summary['signal_total']} 只（蓄力窗口 {summary['accumulation_total']} / 突破中 {summary['breakout_total']} / 回踩窗口 {summary['retest_total']}"
+        + (f" / 待核验 {summary['pending_data_total']}" if summary.get("pending_data_total") else "")
+        + "）",
         "",
         "> 固定双结构锚点（结构失效位、Pivot）绑定在整轮有效 VCP 上；列表按 V10 结构分降序排列，仅输出客观量价波动事实，不设主观信号分或买点结论。",
     ]
@@ -1526,6 +1571,8 @@ def build_markdown(payload: dict) -> str:
         ("BREAKOUT", "突破中（单日及连续突破）"),
         ("RETEST", "回踩窗口（突破后承接）"),
     ]
+    if by_type.get("DATA_PENDING"):
+        titles.append(("DATA_PENDING", "数据待确认线索（仅固定双锚点）"))
     for sig_type, title in titles:
         lines.extend(["", f"## {title}", ""])
         rows = by_type.get(sig_type, [])

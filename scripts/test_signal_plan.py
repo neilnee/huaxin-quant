@@ -390,6 +390,24 @@ class SignalWindowTests(unittest.TestCase):
         self.assertEqual(rec_d2["breakout_wave_days"], 2)
         self.assertEqual(rec_d2["breakout_peak"], 25.2)
 
+        # Same bars when Model 2 takes over on Day 2 (POST_BREAKOUT_HOT with bo_date=11-03):
+        # must preserve Day 1 sealed limit-up start, Day 2 count, and limit_up_exempt!
+        row_d2_m2_takeover = base_vcp_row(
+            post_breakout_state="POST_BREAKOUT_HOT",
+            structure_breakout_date="2026-11-03",
+            structure_breakout_level=23.65,
+            structure_breakout_score=78.0,
+            close=24.90,
+            volume=120000.0,
+        )
+        rec_takeover, reason_takeover = evaluate_breakout_or_retest(row_d2_m2_takeover, day2_bars, "2026-11-03")
+        self.assertIsNone(reason_takeover)
+        self.assertEqual(rec_takeover["signal_type"], "BREAKOUT")
+        self.assertTrue(rec_takeover["limit_up_exempt"])
+        self.assertEqual(rec_takeover["breakout_date"], "2026-11-02")
+        self.assertEqual(rec_takeover["breakout_wave_days"], 2)
+        self.assertEqual(rec_takeover["breakout_peak"], 25.2)
+
         day3_bars = quiet_history_bars(15, [
             ("2026-11-02", 24.31, 24.31, 24.31, 24.31, 8000.0),
             ("2026-11-03", 24.40, 25.20, 24.20, 24.90, 120000.0),
@@ -413,7 +431,10 @@ class SignalWindowTests(unittest.TestCase):
         )
         rec, reason = evaluate_breakout_or_retest(row, None, "2026-11-05")
         self.assertIsNone(reason)
-        self.assertEqual(rec["signal_type"], "RETEST")
+        self.assertEqual(rec["signal_type"], "DATA_PENDING")
+        self.assertEqual(rec["pending_signal_type"], "RETEST")
+        self.assertEqual(rec["signal_label"], "回踩待确认")
+        self.assertEqual(rec["window_status"], "PENDING_DATA")
         self.assertFalse(rec["has_window"])
         self.assertTrue(rec["data_incomplete"])
         self.assertIsNone(rec["window_low"])
@@ -422,6 +443,49 @@ class SignalWindowTests(unittest.TestCase):
         self.assertIsNone(rec["retention_pct"])
         self.assertEqual(rec["structure_pivot"], 23.65)
         self.assertEqual(rec["structure_invalid_price"], 20.5)
+
+        # Verify summary does NOT inflate retest_total with unconfirmed DATA_PENDING clues
+        doc = build_signal_plan(
+            {"meta": {"run_date": "2026-11-05"}, "results": [row]},
+            "261105",
+            bars_by_code={},
+        )
+        self.assertEqual(doc["summary"]["retest_total"], 0)
+        self.assertEqual(doc["summary"]["pending_data_total"], 1)
+        self.assertEqual(doc["summary"]["signal_total"], 1)
+
+    def test_partial_missing_bars_missing_breakout_or_target_day_degrades_to_pending(self):
+        row = base_vcp_row(
+            post_breakout_state="POST_BREAKOUT_RETEST",
+            structure_pivot=23.65,
+            structure_breakout_date="2026-11-02",
+            structure_breakout_level=23.65,
+            structure_breakout_score=76.0,
+            breakout_days=2,
+            close=24.60,
+        )
+        # Missing breakout date 2026-11-02 (only has 11-03 & 11-04): must NOT shift breakout_date to 11-03!
+        bars_missing_bo = quiet_history_bars(15, [
+            ("2026-11-03", 24.0, 25.0, 23.9, 24.8, 180000.0),
+            ("2026-11-04", 24.7, 24.9, 24.3, 24.6, 80000.0),
+        ])
+        rec_bo, reason_bo = evaluate_breakout_or_retest(row, bars_missing_bo, "2026-11-04")
+        self.assertIsNone(reason_bo)
+        self.assertEqual(rec_bo["signal_type"], "DATA_PENDING")
+        self.assertTrue(rec_bo["data_incomplete"])
+        self.assertEqual(rec_bo["breakout_date"], "2026-11-02")
+        self.assertIn("2026-11-02", rec_bo["data_incomplete_reason"])
+
+        # Missing target trade date 2026-11-04 (bars stop at 11-03): must NOT emit yesterday's confirmed state!
+        bars_missing_target = quiet_history_bars(15, [
+            ("2026-11-02", 23.5, 24.5, 23.4, 24.4, 180000.0),
+            ("2026-11-03", 24.5, 25.2, 24.3, 25.0, 190000.0),
+        ])
+        rec_tgt, reason_tgt = evaluate_breakout_or_retest(row, bars_missing_target, "2026-11-04")
+        self.assertIsNone(reason_tgt)
+        self.assertEqual(rec_tgt["signal_type"], "DATA_PENDING")
+        self.assertTrue(rec_tgt["data_incomplete"])
+        self.assertIn("2026-11-04", rec_tgt["data_incomplete_reason"])
 
     def test_qfq_failure_discards_raw_bars_and_records_error(self):
         import sqlite3

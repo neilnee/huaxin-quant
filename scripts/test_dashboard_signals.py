@@ -80,7 +80,7 @@ class DashboardSignalsWindowTests(unittest.TestCase):
             result = dashboard_signals.build("261204")
 
         self.assertEqual(result["meta"]["schema_version"], "signal_window_v1")
-        self.assertEqual(result["summary"], {"accumulation": 1, "breakout": 1, "retest": 0, "total": 2})
+        self.assertEqual(result["summary"], {"accumulation": 1, "breakout": 1, "retest": 0, "pending_data": 0, "total": 2})
         self.assertEqual([r["code"] for r in result["signals"]], ["002262", "000568"])
         first = result["signals"][0]
         self.assertEqual(first["source_label"], "核心质量池")

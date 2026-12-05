@@ -272,7 +272,7 @@ def build_vcp_summary(source: dict, vcp_items: list) -> dict:
 
 def signal_record_role(signal_kind: Any, signal_type: Any = None) -> str:
     st = str(signal_type or "").strip().upper()
-    if st in {"ACCUMULATION", "BREAKOUT", "RETEST"}:
+    if st in {"ACCUMULATION", "BREAKOUT", "RETEST", "DATA_PENDING"}:
         return st
     return {
         "TRIGGERED": "TODAY_TRIGGER",
@@ -285,7 +285,7 @@ def build_signal_items(source_items: list, vcp_by_code: dict, date_iso: str) -> 
     for source in source_items:
         row = dict(source)
         code = str(row.get("code") or "").strip()
-        if row.get("schema_version") == "signal_window_v1" or str(row.get("signal_type") or "").upper() in {"ACCUMULATION", "BREAKOUT", "RETEST"}:
+        if row.get("schema_version") == "signal_window_v1" or str(row.get("signal_type") or "").upper() in {"ACCUMULATION", "BREAKOUT", "RETEST", "DATA_PENDING"}:
             role = signal_record_role(row.get("signal_kind"), row.get("signal_type"))
             parent_structure_id = structure_id(code, row.get("structure_anchor")) or (vcp_by_code.get(code) or {}).get("structure_id")
             row["record_role"] = role
@@ -297,6 +297,8 @@ def build_signal_items(source_items: list, vcp_by_code: dict, date_iso: str) -> 
                 "canonical_for_ai_and_downstream": True,
                 "schema": "signal_window_v1",
                 "signal_type": role,
+                "pending_signal_type": row.get("pending_signal_type"),
+                "window_status": row.get("window_status") or ("PENDING_DATA" if role == "DATA_PENDING" else "ACTIVE"),
                 "structure": {
                     "structure_pivot": row.get("structure_pivot"),
                     "structure_invalid_price": row.get("structure_invalid_price"),
@@ -617,6 +619,7 @@ def build_report(contexts: dict, source_files: dict, date_yy: str, date_iso: str
                     "ACCUMULATION": "Signal Window v1: pre-breakout accumulation window.",
                     "BREAKOUT": "Signal Window v1: active single-day or multi-day breakout.",
                     "RETEST": "Signal Window v1: post-breakout pullback retest window.",
+                    "DATA_PENDING": "Signal Window v1: post-breakout clue with incomplete/unadjusted daily bars; fixed anchors only, window pending.",
                     "TODAY_TRIGGER": "Legacy: a setup actually triggered on report_date.",
                     "NEXT_DAY_PLAN": "Legacy: a conditional plan prepared on report_date for the next trading session.",
                     "UNKNOWN": "The published signal_kind/signal_type is not recognized; do not infer an execution role.",

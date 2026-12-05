@@ -1251,27 +1251,33 @@ function signalGradeLabel(row) {
   return row.setup_quality || "—";
 }
 function isSignalWindowContext(ctx) {
-  return ctx?.meta?.schema_version === "signal_window_v1" || (ctx?.signals || []).some((row) => row?.schema_version === "signal_window_v1" || ["ACCUMULATION", "BREAKOUT", "RETEST"].includes(row?.signal_type));
+  return ctx?.meta?.schema_version === "signal_window_v1" || (ctx?.signals || []).some((row) => row?.schema_version === "signal_window_v1" || ["ACCUMULATION", "BREAKOUT", "RETEST", "DATA_PENDING"].includes(row?.signal_type));
 }
 function renderSignals(){
   const summary=signalsContext.summary||{},rows=signalsContext.signals||[];
   $("signals-meta").textContent="";
   if(isSignalWindowContext(signalsContext)){
-    const validFilters=new Set(["ALL","ACCUMULATION","BREAKOUT","RETEST"]);
+    const hasPending=Number(summary.pending_data||0)>0||rows.some(row=>row.signal_type==="DATA_PENDING");
+    const validFilters=new Set(hasPending?["ALL","ACCUMULATION","BREAKOUT","RETEST","DATA_PENDING"]:["ALL","ACCUMULATION","BREAKOUT","RETEST"]);
     if(!validFilters.has(signalsFilter))signalsFilter="ALL";
     const filtered=signalsFilter==="ALL"?rows:rows.filter(row=>row.signal_type===signalsFilter);
-    const kpis=[["蓄力窗口",summary.accumulation||0,"is-accum"],["突破中",summary.breakout||0,"is-focus"],["回踩窗口",summary.retest||0,"is-retest"],["跟踪总数",summary.total||rows.length,""]];
+    const kpis=[["蓄力窗口",summary.accumulation||0,"is-accum"],["突破中",summary.breakout||0,"is-focus"],["回踩窗口",summary.retest||0,"is-retest"]];
+    if(hasPending)kpis.push(["待核验",summary.pending_data||rows.filter(r=>r.signal_type==="DATA_PENDING").length,""]);
+    kpis.push(["跟踪总数",summary.total||rows.length,""]);
     $("signals-summary").innerHTML=kpis.map(([label,value,clsName])=>`<div class="${clsName}${Number(value)===0?" is-zero":""}"><span>${label}</span><b>${value}</b></div>`).join("");
-    $("signals-filters").innerHTML=[["ALL","全部"],["ACCUMULATION","蓄力窗口"],["BREAKOUT","突破中"],["RETEST","回踩窗口"]].map(([key,label])=>`<button class="${key===signalsFilter?"active":""}" data-kind="${key}">${label}</button>`).join("");
+    const filterTabs=[["ALL","全部"],["ACCUMULATION","蓄力窗口"],["BREAKOUT","突破中"],["RETEST","回踩窗口"]];
+    if(hasPending)filterTabs.push(["DATA_PENDING","待核验"]);
+    $("signals-filters").innerHTML=filterTabs.map(([key,label])=>`<button class="${key===signalsFilter?"active":""}" data-kind="${key}">${label}</button>`).join("");
     $("signals-filters").querySelectorAll("button").forEach(button=>button.onclick=()=>{signalsFilter=button.dataset.kind;renderSignals();});
     $("signals-note").innerHTML=`<b>${filtered.length}</b> / ${rows.length} 只`;
     if(!filtered.some(row=>signalRowKey(row)===signalsSelectedCode))signalsSelectedCode=filtered[0]&&signalRowKey(filtered[0]);
     const sigPill=(row)=>{
       const t=row.signal_type;
-      const clsName=t==="BREAKOUT"?"is-breakout":t==="RETEST"?"is-retest":"is-accum";
-      const label=t==="BREAKOUT"?"突破中":t==="RETEST"?"回踩窗口":"蓄力窗口";
-      const sub=t==="BREAKOUT"?`第${row.window_days||1}日${row.limit_up_exempt?" · 封板":""}`:`第${row.window_days||1}日`;
-      return `<div class="sig-type-cell"><span class="sig-win-pill ${clsName}">${label}</span><small class="vcp-list-note">${esc(sub)}</small></div>`;
+      const isPending=t==="DATA_PENDING";
+      const clsName=isPending?"is-pending":t==="BREAKOUT"?"is-breakout":t==="RETEST"?"is-retest":"is-accum";
+      const label=isPending?(row.signal_label||"数据待确认"):t==="BREAKOUT"?"突破中":t==="RETEST"?"回踩窗口":"蓄力窗口";
+      const sub=isPending?"缺日线核验":t==="BREAKOUT"?`第${row.window_days||1}日${row.limit_up_exempt?" · 封板":""}`:`第${row.window_days||1}日`;
+      return `<div class="sig-type-cell"><span class="sig-win-pill ${clsName}">${esc(label)}</span><small class="vcp-list-note">${esc(sub)}</small></div>`;
     };
     const winCell=(row)=>{
       const hasBounds=row.window_low!=null&&row.window_high!=null;
@@ -1331,15 +1337,16 @@ function renderSignalDetail(row){
   const capitalHtml=`<div class="sig-cap-split"><div class="sig-cap-col"><div class="sig-cap-head"><span>主力资金动向</span>${capitalState(capital.main_order_state,"main")}</div><div class="sig-cap-metrics"><div><span>最新主力净流入率</span><b>${capitalPct(capital.main_net_inflow_ratio)}</b></div><div><span>近3日主力流入天数</span><b>${capital.main_observation_days_3d?`${capital.main_positive_days_3d}/${capital.main_observation_days_3d}日`:"—"}</b></div></div><p class="sig-cap-date">数据日期 ${esc(capital.main_data_date||"待补")}</p></div><div class="sig-cap-col"><div class="sig-cap-head"><span>融资杠杆动向</span>${capitalState(capital.margin_state,"margin")}</div><div class="sig-cap-metrics"><div><span>近5日融资余额变化</span><b>${capitalPct(capital.financing_balance_change)}</b></div><div><span>最新融资净买入额</span><b>${capitalAmount(capital.financing_net_buy)}</b></div></div><p class="sig-cap-date">数据日期 ${esc(capital.margin_data_date||"待补")}</p></div></div>`;
   const codeCopyHtml=row.code?`<button type="button" class="detail-code-copy" data-copy-code="${esc(row.code)}" title="点击复制代码" aria-label="复制股票代码 ${esc(row.code)}"><span class="detail-code-text">${esc(row.code)}</span><span class="detail-code-icon" aria-hidden="true"><svg class="icon-copy" viewBox="0 0 16 16" fill="none"><rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1.7" stroke="currentColor" stroke-width="1.35"/><path d="M3.6 10.6H3.3A1.5 1.5 0 0 1 1.8 9.1V3.3A1.5 1.5 0 0 1 3.3 1.8h5.8a1.5 1.5 0 0 1 1.5 1.5v.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><svg class="icon-check" viewBox="0 0 16 16" fill="none"><path d="M3.2 8.4 6.4 11.6 12.8 4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="detail-code-status" aria-live="polite">已复制</span></button>`:"";
 
-  if(row.schema_version==="signal_window_v1"||["ACCUMULATION","BREAKOUT","RETEST"].includes(row.signal_type)){
+  if(row.schema_version==="signal_window_v1"||["ACCUMULATION","BREAKOUT","RETEST","DATA_PENDING"].includes(row.signal_type)){
     const sigType=row.signal_type||"ACCUMULATION";
-    const statusCls=sigType==="BREAKOUT"?"status-triggered":sigType==="RETEST"?"status-retest":"status-accum";
-    const statusTxt=sigType==="BREAKOUT"?`突破中 · 连续第 ${row.window_days||1} 日`:sigType==="RETEST"?`回踩窗口 · 第 ${row.window_days||1} 日`:`蓄力窗口 · 第 ${row.window_days||1} 日`;
+    const isPendingData=sigType==="DATA_PENDING";
+    const statusCls=isPendingData?"status-early":sigType==="BREAKOUT"?"status-triggered":sigType==="RETEST"?"status-retest":"status-accum";
+    const statusTxt=isPendingData?`${row.signal_label||"数据待确认"} · 缺日线核验`:sigType==="BREAKOUT"?`突破中 · 连续第 ${row.window_days||1} 日`:sigType==="RETEST"?`回踩窗口 · 第 ${row.window_days||1} 日`:`蓄力窗口 · 第 ${row.window_days||1} 日`;
     const closeP=num(row.close),pivotP=num(row.structure_pivot||row.pivot_price),invP=num(row.structure_invalid_price||row.invalid_price);
     const winLo=num(row.window_low),winHi=num(row.window_high),peakP=num(row.breakout_peak);
     const hasWinBounds=winLo!=null&&winHi!=null;
-    const winTitle=sigType==="BREAKOUT"?"实时滚动回踩参考窗口":sigType==="RETEST"?"突破回踩承接窗口":"蓄力观察窗口";
-    const winSub=!hasWinBounds?"缺少前复权日线波段 · 仅展示固定双锚点":sigType==="BREAKOUT"?`高点 ${vcpNumber(peakP,2)}（${signedPct(row.breakout_gain_pct,1)}）· 随新高滚动上移`:sigType==="RETEST"?`第 ${row.window_days||1} 日 · 突破成果保留 ${vcpNumber(row.retention_pct,0)}%`:`第 ${row.window_days||1} 日 · 位于窗口 ${vcpNumber(row.window_position_pct,0)}%`;
+    const winTitle=isPendingData?"观察窗口（待日线核验）":sigType==="BREAKOUT"?"实时滚动回踩参考窗口":sigType==="RETEST"?"突破回踩承接窗口":"蓄力观察窗口";
+    const winSub=!hasWinBounds?"缺少完整前复权日线 · 仅展示固定双锚点":sigType==="BREAKOUT"?`高点 ${vcpNumber(peakP,2)}（${signedPct(row.breakout_gain_pct,1)}）· 随新高滚动上移`:sigType==="RETEST"?`第 ${row.window_days||1} 日 · 突破成果保留 ${vcpNumber(row.retention_pct,0)}%`:`第 ${row.window_days||1} 日 · 位于窗口 ${vcpNumber(row.window_position_pct,0)}%`;
     const ladderMeta=sigType==="RETEST"&&row.retention_pct!=null?`突破成果保留 ${vcpNumber(row.retention_pct,0)}% · 距失效位 ${signedPct(row.distance_invalid_pct,1)}`:`距固定失效位 ${signedPct(row.distance_invalid_pct,1)} · 距Pivot ${signedPct(row.distance_pivot_pct,1)}`;
 
     const buildWindowLadder=()=>{
@@ -1394,9 +1401,9 @@ function renderSignalDetail(row){
 
     const vcr=row.volatility_contraction_ratio;
     const vcrText=vcr!=null?`${Number(vcr).toFixed(2)}x${Number(vcr)<=0.85?" 收窄":""}`:"—";
-    const volMetricLabel=sigType==="RETEST"?"回踩/突破均量":sigType==="BREAKOUT"?"突破波段量比":"5/20量比 / 当日量比";
-    const volMetricVal=sigType==="RETEST"?(row.retest_volume_ratio!=null?`${(Number(row.retest_volume_ratio)*100).toFixed(0)}%`:"—"):sigType==="BREAKOUT"?(row.limit_up_exempt?"封板豁免":row.wave_volume_ratio!=null?`${vcpNumber(row.wave_volume_ratio,2)}x`:"—"):`${vcpNumber(row.volume_dry_up,2)}x / ${vcpNumber(row.vol_ratio,2)}x`;
-    const factsTitle=sigType==="BREAKOUT"?"突破状态特征":sigType==="RETEST"?"回踩承接特征":"蓄力状态特征";
+    const volMetricLabel=isPendingData?"日线量能核验":sigType==="RETEST"?"回踩/突破均量":sigType==="BREAKOUT"?"突破波段量比":"5/20量比 / 当日量比";
+    const volMetricVal=isPendingData?"待确认":sigType==="RETEST"?(row.retest_volume_ratio!=null?`${(Number(row.retest_volume_ratio)*100).toFixed(0)}%`:"—"):sigType==="BREAKOUT"?(row.limit_up_exempt?"封板豁免":row.wave_volume_ratio!=null?`${vcpNumber(row.wave_volume_ratio,2)}x`:"—"):`${vcpNumber(row.volume_dry_up,2)}x / ${vcpNumber(row.vol_ratio,2)}x`;
+    const factsTitle=isPendingData?"待确认状态与固定锚点":sigType==="BREAKOUT"?"突破状态特征":sigType==="RETEST"?"回踩承接特征":"蓄力状态特征";
     const factItems=Array.isArray(row.signal_facts)?row.signal_facts:(Array.isArray(row.quality_components)?row.quality_components.map(c=>({label:c.label,value:`${vcpNumber(c.score,1)}/${vcpNumber(c.max,0)}`,detail:c.detail,tone:"neutral"})):[]);
     const factCards=factItems.map(item=>`<div class="sig-fact-card${item.tone==="good"?" is-good":""}"><div class="sig-fact-top"><span>${esc(item.label)}</span><b>${esc(item.value||"—")}</b></div><p>${esc(item.detail||"—")}</p></div>`).join("");
     const evidenceHtml=(Array.isArray(row.signal_evidence)?row.signal_evidence:[]).map(line=>`<li>${esc(line)}</li>`).join("");

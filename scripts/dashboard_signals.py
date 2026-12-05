@@ -460,6 +460,7 @@ def build(date: str, fetch_capital: bool = False, max_mx_requests: int | None = 
         "accumulation": sum(r.get("signal_type") == "ACCUMULATION" for r in rows),
         "breakout": sum(r.get("signal_type") == "BREAKOUT" for r in rows),
         "retest": sum(r.get("signal_type") == "RETEST" for r in rows),
+        "pending_data": sum(r.get("signal_type") == "DATA_PENDING" for r in rows),
         "total": len(rows),
     }
     return {

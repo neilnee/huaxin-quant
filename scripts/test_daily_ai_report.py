@@ -369,6 +369,24 @@ class DailyAiReportTests(unittest.TestCase):
                     "vol_ma5": 10000,
                     "vol_ma20": 12000,
                 },
+                {
+                    "code": "000004",
+                    "name": "待确认示例",
+                    "schema_version": "signal_window_v1",
+                    "signal_type": "DATA_PENDING",
+                    "pending_signal_type": "RETEST",
+                    "window_status": "PENDING_DATA",
+                    "structure_anchor": "2026-07-04",
+                    "structure_pivot": 23.65,
+                    "structure_invalid_price": 20.50,
+                    "invalid_price": 20.50,
+                    "has_window": False,
+                    "window_kind": "DATA_PENDING",
+                    "window_low": None,
+                    "window_high": None,
+                    "window_days": 2,
+                    "data_incomplete": True,
+                },
             ],
         }
         report = daily_ai_report.build_report(
@@ -376,7 +394,7 @@ class DailyAiReportTests(unittest.TestCase):
         )
         daily_ai_report.validate_report(report)
         items = report["trading_signals"]["items"]
-        self.assertEqual([item["record_role"] for item in items], ["ACCUMULATION", "BREAKOUT", "RETEST"])
+        self.assertEqual([item["record_role"] for item in items], ["ACCUMULATION", "BREAKOUT", "RETEST", "DATA_PENDING"])
         for item in items:
             self.assertNotIn("invalid_price", item)
             self.assertNotIn("support_price", item)

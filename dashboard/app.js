@@ -1274,8 +1274,9 @@ function renderSignals(){
       return `<div class="sig-type-cell"><span class="sig-win-pill ${clsName}">${label}</span><small class="vcp-list-note">${esc(sub)}</small></div>`;
     };
     const winCell=(row)=>{
-      const range=row.window_low!=null&&row.window_high!=null?`${vcpNumber(row.window_low,2)}–${vcpNumber(row.window_high,2)}`:"—";
-      const sub=row.signal_type==="BREAKOUT"?`高点 ${vcpNumber(row.breakout_peak,2)}`:row.signal_type==="RETEST"?`保留 ${vcpNumber(row.retention_pct,0)}%`:`距Pivot ${row.distance_pivot_pct!=null?`${Number(row.distance_pivot_pct)>0?"+":""}${Number(row.distance_pivot_pct).toFixed(1)}%`:"—"}`;
+      const hasBounds=row.window_low!=null&&row.window_high!=null;
+      const range=hasBounds?`${vcpNumber(row.window_low,2)}–${vcpNumber(row.window_high,2)}`:"待确认";
+      const sub=!hasBounds?"日线待补":row.signal_type==="BREAKOUT"?`高点 ${vcpNumber(row.breakout_peak,2)}`:row.signal_type==="RETEST"?`保留 ${vcpNumber(row.retention_pct,0)}%`:`距Pivot ${row.distance_pivot_pct!=null?`${Number(row.distance_pivot_pct)>0?"+":""}${Number(row.distance_pivot_pct).toFixed(1)}%`:"—"}`;
       return `<div class="sig-win-cell"><b>${range}</b><small class="vcp-list-note">${esc(sub)}</small></div>`;
     };
     const structCell=(row)=>{
@@ -1336,9 +1337,10 @@ function renderSignalDetail(row){
     const statusTxt=sigType==="BREAKOUT"?`突破中 · 连续第 ${row.window_days||1} 日`:sigType==="RETEST"?`回踩窗口 · 第 ${row.window_days||1} 日`:`蓄力窗口 · 第 ${row.window_days||1} 日`;
     const closeP=num(row.close),pivotP=num(row.structure_pivot||row.pivot_price),invP=num(row.structure_invalid_price||row.invalid_price);
     const winLo=num(row.window_low),winHi=num(row.window_high),peakP=num(row.breakout_peak);
+    const hasWinBounds=winLo!=null&&winHi!=null;
     const winTitle=sigType==="BREAKOUT"?"实时滚动回踩参考窗口":sigType==="RETEST"?"突破回踩承接窗口":"蓄力观察窗口";
-    const winSub=sigType==="BREAKOUT"?`高点 ${vcpNumber(peakP,2)}（${signedPct(row.breakout_gain_pct,1)}）· 随新高滚动上移`:sigType==="RETEST"?`第 ${row.window_days||1} 日 · 突破成果保留 ${vcpNumber(row.retention_pct,0)}%`:`第 ${row.window_days||1} 日 · 位于窗口 ${vcpNumber(row.window_position_pct,0)}%`;
-    const ladderMeta=sigType==="RETEST"?`突破成果保留 ${vcpNumber(row.retention_pct,0)}% · 距失效位 ${signedPct(row.distance_invalid_pct,1)}`:`距固定失效位 ${signedPct(row.distance_invalid_pct,1)} · 距Pivot ${signedPct(row.distance_pivot_pct,1)}`;
+    const winSub=!hasWinBounds?"缺少前复权日线波段 · 仅展示固定双锚点":sigType==="BREAKOUT"?`高点 ${vcpNumber(peakP,2)}（${signedPct(row.breakout_gain_pct,1)}）· 随新高滚动上移`:sigType==="RETEST"?`第 ${row.window_days||1} 日 · 突破成果保留 ${vcpNumber(row.retention_pct,0)}%`:`第 ${row.window_days||1} 日 · 位于窗口 ${vcpNumber(row.window_position_pct,0)}%`;
+    const ladderMeta=sigType==="RETEST"&&row.retention_pct!=null?`突破成果保留 ${vcpNumber(row.retention_pct,0)}% · 距失效位 ${signedPct(row.distance_invalid_pct,1)}`:`距固定失效位 ${signedPct(row.distance_invalid_pct,1)} · 距Pivot ${signedPct(row.distance_pivot_pct,1)}`;
 
     const buildWindowLadder=()=>{
       const pts=[closeP,pivotP,invP,winLo,winHi,peakP].filter(v=>v!=null);
@@ -1386,7 +1388,7 @@ function renderSignalDetail(row){
         }
         return `${guide}<circle class="sig-ld-dot ${m.cls}" cx="${m.x.toFixed(1)}" cy="${railY}" r="3.2"/><text class="sig-ld-lbl ${m.cls}" x="${m.lx.toFixed(1)}" y="${yLbl}" text-anchor="middle">${esc(m.txt)}</text>`;
       }).join("");
-      const winLegend=sigType==="BREAKOUT"?'<span><i class="lg-breakout"></i>突破推进</span><span><i class="lg-win-ref"></i>滚动回踩参考</span>':sigType==="RETEST"?'<span><i class="lg-win-retest"></i>回踩承接窗口</span>':'<span><i class="lg-win-accum"></i>蓄力观察窗口</span>';
+      const winLegend=!hasWinBounds?'<span class="muted">窗口待前复权日线核验</span>':sigType==="BREAKOUT"?'<span><i class="lg-breakout"></i>突破推进</span><span><i class="lg-win-ref"></i>滚动回踩参考</span>':sigType==="RETEST"?'<span><i class="lg-win-retest"></i>回踩承接窗口</span>':'<span><i class="lg-win-accum"></i>蓄力观察窗口</span>';
       return `<div class="sig-ladder-wrap"><div class="sig-ld-legend">${winLegend}<span><i class="lg-inv"></i>结构失效区</span></div><svg class="sig-ladder-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="双锚点与观察窗口标尺"><rect class="sig-ld-track" x="${padL}" y="${railY-2}" width="${railW}" height="4" rx="2"/>${zones.join("")}${mkSvg}</svg></div>`;
     };
 
@@ -1403,14 +1405,14 @@ function renderSignalDetail(row){
     $("signals-detail").innerHTML=`
       <div class="vcp-detail-head">
         <div class="vcp-detail-title"><h3>${esc(row.name)}</h3>${codeCopyHtml}</div>
-        <div class="signal-primary-tags"><span class="status-pill ${statusCls}">${esc(statusTxt)}</span>${row.limit_up_exempt?'<span class="sig-exempt-pill">封板缩量豁免</span>':""}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div>
+        <div class="signal-primary-tags"><span class="status-pill ${statusCls}">${esc(statusTxt)}</span>${row.limit_up_exempt?'<span class="sig-exempt-pill">封板缩量豁免</span>':""}${row.data_incomplete?'<span class="signal-financial-pill financial-unverified">日线待确认</span>':""}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div>
       </div>
       <section class="vcp-deck-card sig-window-deck">
         <div class="vcp-deck-head"><span class="vcp-deck-title">固定双锚点与观察窗口</span><span class="vcp-deck-sub">${esc(ladderMeta)}</span></div>
         <div class="sig-anchor-strip">
           <div class="sig-anchor-box is-invalid"><span>结构失效位 · 固定</span><b>${vcpNumber(invP,2)}</b><small>距现价 ${signedPct(row.distance_invalid_pct,1)} · 收盘跌破失效</small></div>
           <div class="sig-anchor-box is-pivot"><span>结构突破位 · Pivot</span><b>${vcpNumber(pivotP,2)}</b><small>距现价 ${signedPct(row.distance_pivot_pct,1)} · 整轮固定上沿</small></div>
-          <div class="sig-anchor-box is-window tone-${sigType.toLowerCase()}"><span>${esc(winTitle)}</span><b>${winLo!=null&&winHi!=null?`${winLo.toFixed(2)} – ${winHi.toFixed(2)}`:"—"}</b><small>${esc(winSub)}</small></div>
+          <div class="sig-anchor-box is-window tone-${sigType.toLowerCase()}"><span>${esc(winTitle)}</span><b>${hasWinBounds?`${winLo.toFixed(2)} – ${winHi.toFixed(2)}`:"待确认"}</b><small>${esc(winSub)}</small></div>
         </div>
         ${buildWindowLadder()}
         <div class="sig-win-metrics">

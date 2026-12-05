@@ -473,6 +473,7 @@ def build(date: str, fetch_capital: bool = False, max_mx_requests: int | None = 
             "capital_fetch_enabled": fetch_capital,
             "capital_requests_used": capital_requests,
             "capital_errors": capital_errors,
+            "adjustment_warnings": (window_doc.get("summary") or {}).get("adjustment_warnings") or [],
         },
         "market_notice": market,
         "summary": summary,

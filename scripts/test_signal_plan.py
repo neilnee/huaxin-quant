@@ -2,6 +2,7 @@
 """Unit tests for Model 4 Signal & Window Tracker (signal_window_v1)."""
 
 import unittest
+from pathlib import Path
 import pandas as pd
 
 from scripts.signal_plan import (
@@ -368,6 +369,133 @@ class SignalWindowTests(unittest.TestCase):
         self.assertEqual(rec["window_low"], 22.08)
         self.assertEqual(rec["window_high"], 23.9)
         self.assertEqual(rec["prior_failed_breakouts"], 1)
+
+    def test_sealed_limit_up_persists_across_following_days_and_enters_retest(self):
+        # Day 1 sealed limit-up while Model 2 remains PRE_BREAKOUT; Day 2 continues new high (non-limit-up);
+        # Day 3 pauses inside retest window -> must stay tracked without dropping on Day 2!
+        day2_bars = quiet_history_bars(15, [
+            ("2026-11-02", 24.31, 24.31, 24.31, 24.31, 8000.0),   # sealed limit-up above Pivot 23.65
+            ("2026-11-03", 24.40, 25.20, 24.20, 24.90, 120000.0), # non-limit-up continuation new high
+        ])
+        row_d2 = base_vcp_row(
+            post_breakout_state="PRE_BREAKOUT",
+            close=24.90,
+            volume=120000.0,
+        )
+        rec_d2, reason_d2 = evaluate_breakout_or_retest(row_d2, day2_bars, "2026-11-03")
+        self.assertIsNone(reason_d2)
+        self.assertEqual(rec_d2["signal_type"], "BREAKOUT")
+        self.assertTrue(rec_d2["limit_up_exempt"])
+        self.assertEqual(rec_d2["breakout_date"], "2026-11-02")
+        self.assertEqual(rec_d2["breakout_wave_days"], 2)
+        self.assertEqual(rec_d2["breakout_peak"], 25.2)
+
+        day3_bars = quiet_history_bars(15, [
+            ("2026-11-02", 24.31, 24.31, 24.31, 24.31, 8000.0),
+            ("2026-11-03", 24.40, 25.20, 24.20, 24.90, 120000.0),
+            ("2026-11-04", 24.60, 24.80, 24.10, 24.30, 50000.0),  # low-vol retest holding above Pivot 23.65
+        ])
+        rec_d3, reason_d3 = evaluate_breakout_or_retest({**row_d2, "close": 24.30}, day3_bars, "2026-11-04")
+        self.assertIsNone(reason_d3)
+        self.assertEqual(rec_d3["signal_type"], "RETEST")
+        self.assertTrue(rec_d3["limit_up_exempt"])
+        self.assertEqual(rec_d3["window_days"], 1)
+
+    def test_missing_bars_degrades_honestly_without_fabricating_retest_window(self):
+        row = base_vcp_row(
+            post_breakout_state="POST_BREAKOUT_RETEST",
+            structure_pivot=23.65,
+            structure_breakout_date="2026-11-02",
+            structure_breakout_level=23.65,
+            structure_breakout_score=74.0,
+            breakout_days=3,
+            close=24.20,
+        )
+        rec, reason = evaluate_breakout_or_retest(row, None, "2026-11-05")
+        self.assertIsNone(reason)
+        self.assertEqual(rec["signal_type"], "RETEST")
+        self.assertFalse(rec["has_window"])
+        self.assertTrue(rec["data_incomplete"])
+        self.assertIsNone(rec["window_low"])
+        self.assertIsNone(rec["window_high"])
+        self.assertIsNone(rec["breakout_peak"])
+        self.assertIsNone(rec["retention_pct"])
+        self.assertEqual(rec["structure_pivot"], 23.65)
+        self.assertEqual(rec["structure_invalid_price"], 20.5)
+
+    def test_qfq_failure_discards_raw_bars_and_records_error(self):
+        import sqlite3
+        import tempfile
+        from unittest.mock import patch
+        from scripts.signal_plan import load_adjusted_bars_for_codes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "market.sqlite"
+            with sqlite3.connect(str(db_path)) as conn:
+                conn.execute(
+                    "CREATE TABLE daily_bars (code TEXT, trade_date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL)"
+                )
+                conn.execute(
+                    "INSERT INTO daily_bars VALUES ('002262', '2026-11-01', 20.0, 21.0, 19.8, 20.5, 100000)"
+                )
+            errors = {}
+            with (
+                patch("scripts.signal_plan.load_actions", return_value=[{"ex_date": "2026-11-01"}]),
+                patch("scripts.signal_plan.apply_point_in_time_qfq", side_effect=ValueError("bad factor")),
+            ):
+                loaded = load_adjusted_bars_for_codes(["002262"], "2026-11-01", market_db_path=db_path, errors_out=errors)
+            self.assertEqual(loaded, {})
+            self.assertIn("002262", errors)
+            self.assertIn("bad factor", errors["002262"])
+
+    def test_retest_heavy_volume_exit_does_not_silently_resurrect_next_day(self):
+        # Day 1 retest exceeds breakout wave avg volume -> exits into BREAKOUT_FAILED_PENDING.
+        # Day 2 super-low volume pulls 2-day avg < wave avg -> MUST NOT resurrect as Retest Day 2!
+        bars = make_bars([
+            *[("2026-10-%02d" % (i + 1), 19.5, 19.9, 19.0, 19.6, 100000.0) for i in range(15)],
+            ("2026-11-02", 20.0, 22.0, 19.9, 21.8, 160000.0),
+            ("2026-11-03", 22.0, 24.2, 21.9, 24.0, 180000.0),  # wave avg = 170000
+            ("2026-11-04", 23.5, 23.7, 22.8, 23.1, 220000.0),  # Day 1 retest: 220k > 170k -> exit!
+            ("2026-11-05", 23.0, 23.2, 22.7, 23.0, 50000.0),   # Day 2 low vol: 2-day avg 135k < 170k, still dead!
+        ])
+        row = base_vcp_row(
+            post_breakout_state="POST_BREAKOUT_RETEST",
+            structure_pivot=20.0,
+            structure_breakout_date="2026-11-02",
+            structure_breakout_level=20.0,
+            structure_breakout_score=76.0,
+            contraction_group=[
+                {"start_date": "2026-10-01", "end_date": "2026-10-10", "high_price": 20.0, "low_price": 18.0, "end_close": 18.2, "close_pullback_pct": -8.0},
+                {"start_date": "2026-10-12", "end_date": "2026-10-15", "high_price": 19.9, "low_price": 19.0, "end_close": 19.1, "close_pullback_pct": -4.0},
+            ],
+            close=23.0,
+        )
+        rec, reason = evaluate_breakout_or_retest(row, bars, "2026-11-05")
+        self.assertIsNone(rec)
+        self.assertIn("回踩均量高于突破波段均量", reason)
+
+    def test_structure_invalid_price_uses_group_minimum_for_anchor_invariant(self):
+        # C2 intraday low slightly below C1 low while end_close rises -> invalid_price = min(lows) <= window_low
+        row = base_vcp_row(
+            structure_pivot=35.64,
+            contraction_group=[
+                {"start_date": "2026-10-01", "end_date": "2026-10-10", "high_price": 35.64, "low_price": 33.73, "end_close": 33.80, "close_pullback_pct": -5.2},
+                {"start_date": "2026-10-12", "end_date": "2026-10-20", "high_price": 35.20, "low_price": 33.02, "end_close": 34.10, "close_pullback_pct": -3.1},
+            ],
+            last_contraction_low=33.02,
+            close=34.50,
+        )
+        inv, piv = fixed_structure_anchors(row)
+        self.assertEqual(inv, 33.02)
+        self.assertEqual(piv, 35.64)
+        bars = quiet_history_bars(15, [
+            ("2026-11-02", 34.2, 34.6, 34.0, 34.4, 55000.0),
+            ("2026-11-03", 34.3, 34.7, 34.2, 34.5, 52000.0),
+        ])
+        rec, reason = evaluate_accumulation(row, bars)
+        self.assertIsNone(reason)
+        self.assertLessEqual(rec["structure_invalid_price"], rec["window_low"])
+        self.assertLess(rec["window_low"], rec["structure_pivot"])
 
     def test_build_signal_plan_and_markdown_contract(self):
         quant_payload = {

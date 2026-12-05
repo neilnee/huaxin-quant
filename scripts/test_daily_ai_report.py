@@ -299,6 +299,92 @@ class DailyAiReportTests(unittest.TestCase):
 
         self.assertEqual(fields, {"breakout_volume"})
 
+    def test_signal_window_v1_signals_pass_validation_without_legacy_fields(self):
+        payloads = contexts()
+        payloads["signals"] = {
+            "meta": {
+                "run_date": "2026-08-17",
+                "schema_version": "signal_window_v1",
+                "capital_errors": [],
+            },
+            "market_notice": {"label": "弱势震荡"},
+            "summary": {"accumulation": 1, "breakout": 1, "retest": 1, "total": 3},
+            "signals": [
+                {
+                    "code": "000001",
+                    "name": "蓄力示例",
+                    "schema_version": "signal_window_v1",
+                    "signal_type": "ACCUMULATION",
+                    "structure_anchor": "2026-07-01",
+                    "structure_pivot": 23.65,
+                    "structure_invalid_price": 21.02,
+                    "last_contraction_low": 21.98,
+                    "invalid_price": 21.02,
+                    "has_window": True,
+                    "window_kind": "ACCUMULATION_WINDOW",
+                    "window_low": 21.98,
+                    "window_high": 23.65,
+                    "window_days": 5,
+                    "volume": 12000,
+                    "vol_ma5": 11000,
+                    "vol_ma20": 15000,
+                },
+                {
+                    "code": "000002",
+                    "name": "突破示例",
+                    "schema_version": "signal_window_v1",
+                    "signal_type": "BREAKOUT",
+                    "structure_anchor": "2026-07-02",
+                    "structure_pivot": 25.58,
+                    "structure_invalid_price": 23.31,
+                    "invalid_price": 23.31,
+                    "has_window": False,
+                    "window_kind": "ROLLING_RETEST_REF",
+                    "window_low": 25.84,
+                    "window_high": 27.34,
+                    "window_days": 2,
+                    "breakout_peak": 27.34,
+                    "breakout_peak_close": 27.19,
+                    "volume": 28000,
+                    "vol_ma5": 19000,
+                    "vol_ma20": 14000,
+                },
+                {
+                    "code": "000003",
+                    "name": "回踩示例",
+                    "schema_version": "signal_window_v1",
+                    "signal_type": "RETEST",
+                    "structure_anchor": "2026-07-03",
+                    "structure_pivot": 22.08,
+                    "structure_invalid_price": 20.00,
+                    "invalid_price": 20.00,
+                    "has_window": True,
+                    "window_kind": "RETEST_WINDOW",
+                    "window_low": 22.08,
+                    "window_high": 23.90,
+                    "window_days": 4,
+                    "breakout_peak": 23.90,
+                    "breakout_peak_close": 22.56,
+                    "volume": 9000,
+                    "vol_ma5": 10000,
+                    "vol_ma20": 12000,
+                },
+            ],
+        }
+        report = daily_ai_report.build_report(
+            payloads, {key: f"{key}.js" for key in daily_ai_report.MODULES}, "260817", "2026-08-17"
+        )
+        daily_ai_report.validate_report(report)
+        items = report["trading_signals"]["items"]
+        self.assertEqual([item["record_role"] for item in items], ["ACCUMULATION", "BREAKOUT", "RETEST"])
+        for item in items:
+            self.assertNotIn("invalid_price", item)
+            self.assertNotIn("support_price", item)
+            self.assertTrue(item["trade_price_semantics"]["canonical_for_ai_and_downstream"])
+            self.assertEqual(item["trade_price_semantics"]["schema"], "signal_window_v1")
+            self.assertIn("structure_pivot", item["trade_price_semantics"]["structure"])
+            self.assertIn("window_low", item["trade_price_semantics"]["window"])
+
     def test_missing_required_context_fails_without_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

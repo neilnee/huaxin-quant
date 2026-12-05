@@ -291,6 +291,28 @@ def build_signal_items(source_items: list, vcp_by_code: dict, date_iso: str) -> 
             row["record_role"] = role
             row["signal_id"] = f"{code}:{date_iso}:{role}"
             row["parent_structure_id"] = parent_structure_id
+            row.pop("support_price", None)
+            row.pop("invalid_price", None)
+            row["trade_price_semantics"] = {
+                "canonical_for_ai_and_downstream": True,
+                "schema": "signal_window_v1",
+                "signal_type": role,
+                "structure": {
+                    "structure_pivot": row.get("structure_pivot"),
+                    "structure_invalid_price": row.get("structure_invalid_price"),
+                    "last_contraction_low": row.get("last_contraction_low"),
+                },
+                "window": {
+                    "has_window": row.get("has_window"),
+                    "window_kind": row.get("window_kind"),
+                    "window_low": row.get("window_low"),
+                    "window_high": row.get("window_high"),
+                    "window_days": row.get("window_days"),
+                    "breakout_peak": row.get("breakout_peak"),
+                    "breakout_peak_close": row.get("breakout_peak_close"),
+                },
+                "plans": {},
+            }
             items.append(row)
             continue
         plans = row.pop("setup_plan_inputs", None)
@@ -592,9 +614,12 @@ def build_report(contexts: dict, source_files: dict, date_yy: str, date_iso: str
             },
             "enums": {
                 "record_role": {
-                    "TODAY_TRIGGER": "A setup actually triggered on report_date.",
-                    "NEXT_DAY_PLAN": "A conditional plan prepared on report_date for the next trading session.",
-                    "UNKNOWN": "The published signal_kind is not recognized; do not infer an execution role.",
+                    "ACCUMULATION": "Signal Window v1: pre-breakout accumulation window.",
+                    "BREAKOUT": "Signal Window v1: active single-day or multi-day breakout.",
+                    "RETEST": "Signal Window v1: post-breakout pullback retest window.",
+                    "TODAY_TRIGGER": "Legacy: a setup actually triggered on report_date.",
+                    "NEXT_DAY_PLAN": "Legacy: a conditional plan prepared on report_date for the next trading session.",
+                    "UNKNOWN": "The published signal_kind/signal_type is not recognized; do not infer an execution role.",
                 },
                 "signal_kind": {
                     "TRIGGERED": "Today event record.",
@@ -709,7 +734,10 @@ def validate_report(report: dict) -> None:
             raise ValueError("trade price semantics missing in signal")
         if semantics.get("canonical_for_ai_and_downstream") is not True:
             raise ValueError("trade price semantics must be marked canonical")
-        expected_role = signal_record_role(row.get("signal_kind"))
+        if semantics.get("schema") == "signal_window_v1":
+            if not isinstance(semantics.get("structure"), dict) or not isinstance(semantics.get("window"), dict):
+                raise ValueError("signal_window_v1 trade_price_semantics missing structure/window")
+        expected_role = signal_record_role(row.get("signal_kind"), row.get("signal_type"))
         if row.get("record_role") != expected_role:
             raise ValueError("signal record_role does not match signal_kind")
         signal_id_value = row.get("signal_id")

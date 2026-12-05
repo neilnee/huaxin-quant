@@ -109,6 +109,25 @@ assert(detail.innerHTML.includes("回踩窗口 · 第 4 日"));
 assert(detail.innerHTML.includes("突破回踩承接窗口"));
 assert(detail.innerHTML.includes("回踩承接特征"));
 
+// 3b) Signal Window v1: Degraded missing-bars RETEST (must show 待确认, no fabricated window box)
+context.renderSignalDetail({
+  ...accRow,
+  code: "002262",
+  name: "缺日线测试",
+  signal_type: "RETEST",
+  has_window: false,
+  window_low: null,
+  window_high: null,
+  breakout_peak: null,
+  retention_pct: null,
+  data_incomplete: true,
+  data_incomplete_reason: "本地日线历史缺失",
+});
+assert(detail.innerHTML.includes("日线待确认"));
+assert(detail.innerHTML.includes("待确认"));
+assert(!detail.innerHTML.includes("sig-ld-win-retest"));
+assert(!detail.innerHTML.includes("突破成果保留 100%"));
+
 // 4) Legacy packet read-only fallback compatibility
 context.renderSignalDetail({
   code: "000001", name: "旧版测试", signal_kind: "TRIGGERED", setup_signal: "PULLBACK_BUY",

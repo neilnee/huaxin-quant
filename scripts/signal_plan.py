@@ -258,8 +258,14 @@ def load_adjusted_bars_for_codes(
     trade_date_iso: str,
     market_db_path: Path | None = None,
     lookback_rows: int = 80,
+    errors_out: dict[str, str] | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Load point-in-time qfq OHLCV history up to trade_date_iso for codes."""
+    """Load point-in-time qfq OHLCV history up to trade_date_iso for codes.
+
+    If point-in-time qfq adjustment fails with ValueError, the raw unadjusted frame
+    is intentionally discarded and recorded in errors_out so unadjusted prices are
+    never mixed with Quant's qfq anchors.
+    """
     db_path = Path(market_db_path or MARKET_DB)
     if not codes or not db_path.exists():
         return {}
@@ -290,8 +296,10 @@ def load_adjusted_bars_for_codes(
             if actions:
                 try:
                     frame, _ = apply_point_in_time_qfq(frame, actions, trade_date_iso)
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    if errors_out is not None:
+                        errors_out[code] = str(exc) or "point-in-time qfq failed"
+                    continue
             result[code] = frame
     return result
 
@@ -514,6 +522,85 @@ def resumes_breakout_from_retest(
     return False
 
 
+def find_sealed_limit_up_breakout_date(
+    row: dict,
+    df: pd.DataFrame | None,
+    pivot: float,
+    full_cfg: dict,
+) -> str | None:
+    """Scan post-contraction bars for the first sealed limit-up breakout above Pivot."""
+    if df is None or df.empty or pivot <= 0:
+        return None
+    bo_cfg = full_cfg["breakout"]
+    rt_cfg = full_cfg["retest"]
+    min_close_ratio = float(bo_cfg.get("min_close_above_pivot_ratio", 1.005))
+    max_bo_days = int(rt_cfg.get("max_days_after_breakout", 20))
+
+    group = row.get("contraction_group") or []
+    last_end_date = ""
+    if group and isinstance(group[-1], dict):
+        last_end_date = str(group[-1].get("end_date") or "").strip()
+
+    start_idx = max(0, len(df) - max_bo_days - 1)
+    if last_end_date:
+        after_idxs = df.index[df["date"] >= last_end_date].tolist()
+        if after_idxs:
+            start_idx = max(start_idx, after_idxs[0])
+        else:
+            start_idx = len(df) - 1
+
+    code = row.get("code", "")
+    for i in range(start_idx, len(df)):
+        bar = df.iloc[i]
+        b_close = safe_float(bar.get("close"), 0.0)
+        if b_close >= pivot * min_close_ratio and is_sealed_limit_up(bar, code, full_cfg):
+            return str(bar.get("date") or "")
+    return None
+
+
+def _check_retest_bar_exit(
+    df: pd.DataFrame,
+    bar_idx: int,
+    wave_start_idx: int,
+    peak_idx: int,
+    wave_bo_idx: int,
+    bo_vol: float,
+    code: str,
+    rt_cfg: dict,
+) -> str | None:
+    """Evaluate day-by-day retest exit conditions inside the state machine."""
+    if bar_idx - peak_idx > int(rt_cfg.get("max_days_after_peak", 15)):
+        return "回踩窗口超过高点后最长观察期"
+    if bar_idx - wave_bo_idx > int(rt_cfg.get("max_days_after_breakout", 20)):
+        return "回踩窗口超过突破后最长观察期"
+
+    retest_slice = df.iloc[peak_idx + 1:bar_idx + 1]
+    retest_volumes = [safe_float(v, 0.0) for v in retest_slice["volume"].tolist()]
+    if not retest_volumes:
+        return None
+    if failed_retest_selling(
+        df.iloc[:bar_idx + 1],
+        bo_vol,
+        retest_volumes,
+        code,
+        rt_cfg.get("failed_retest_selling", {}),
+    ):
+        return "回踩日放量暴跌阴线破坏承接"
+
+    wave_slice = df.iloc[wave_start_idx:peak_idx + 1]
+    wave_avg_vol = safe_float(wave_slice["volume"].mean(), bo_vol)
+    retest_avg_vol = sum(retest_volumes) / len(retest_volumes)
+    max_rt_vr = safe_float(rt_cfg.get("max_retest_volume_ratio"), 1.0)
+    if (
+        wave_avg_vol
+        and wave_avg_vol > 0
+        and max_rt_vr is not None
+        and (retest_avg_vol / wave_avg_vol) > max_rt_vr
+    ):
+        return "回踩均量高于突破波段均量"
+    return None
+
+
 def make_fact(key: str, label: str, value: str, detail: str, tone: str = "neutral") -> dict:
     return {
         "key": key,
@@ -531,6 +618,8 @@ def evaluate_accumulation(
     *,
     allow_post_breakout_reset: bool = False,
     prior_failed_date: str | None = None,
+    prior_failed_reason: str | None = None,
+    data_issue: str | None = None,
 ) -> tuple[dict | None, str | None]:
     full_cfg = cfg or CONFIG
     acc_cfg = full_cfg["accumulation"]
@@ -677,10 +766,13 @@ def evaluate_accumulation(
         f"5/20量比 {fmt_ratio(vol_dry)}；近3日波动相对 ATR14 为 {fmt_ratio(vcr)}（{vol_detail}）。",
     ]
     if allow_post_breakout_reset:
+        reason_text = f"（{prior_failed_reason}）" if prior_failed_reason else ""
         evidence.insert(
             0,
-            f"前序试探突破于 {prior_failed_date or '前期'} 收盘回破 Pivot 失效，但整轮结构未破位；现已回落 Pivot 下方并重新满足缩量收窄蓄力条件。",
+            f"前序试探突破于 {prior_failed_date or '前期'} 失效{reason_text}，但整轮结构未破位；现已回落 Pivot 下方并重新满足缩量收窄蓄力条件。",
         )
+    if data_issue:
+        evidence.append(f"行情复权降级提示：{data_issue}；未混用未复权原始日线，波动收缩指标标为待补。")
 
     rule_note = (
         f"突破失败后回流蓄力窗口：整轮结构未破位，重新满足缩量（≤{max_dry:g}x）与波动收窄（≤{max_vcr:g}x），收盘守住 {fmt_price(window_low)} 且位于 Pivot {fmt_price(pivot)} 下方持续有效；固定结构失效线 {fmt_price(invalid_price)}。"
@@ -694,6 +786,9 @@ def evaluate_accumulation(
     if allow_post_breakout_reset:
         extra_fields["reset_from_failed_breakout"] = True
         extra_fields["last_failed_breakout_date"] = prior_failed_date
+    if data_issue:
+        extra_fields["data_incomplete"] = True
+        extra_fields["data_incomplete_reason"] = f"点时前复权失败：{data_issue}"
 
     record = build_signal_record(
         row=row,
@@ -720,6 +815,8 @@ def evaluate_breakout_or_retest(
     df: pd.DataFrame | None,
     trade_date_iso: str,
     cfg: dict | None = None,
+    *,
+    data_issue: str | None = None,
 ) -> tuple[dict | None, str | None]:
     full_cfg = cfg or CONFIG
     bo_cfg = full_cfg["breakout"]
@@ -739,16 +836,11 @@ def evaluate_breakout_or_retest(
     bo_date = str(row.get("structure_breakout_date") or "").strip()
     is_direct_limit_up_breakout = False
 
-    # Catch sealed limit-up breakouts that Model 2 left in PRE_BREAKOUT due to low volume
+    # Catch sealed limit-up breakouts across days when Model 2 kept PRE_BREAKOUT due to low volume
     if state == "PRE_BREAKOUT":
-        if df is None or df.empty:
-            return None, None
-        latest = df.iloc[-1]
-        if (
-            close >= pivot * float(bo_cfg.get("min_close_above_pivot_ratio", 1.005))
-            and is_sealed_limit_up(latest, row.get("code", ""), full_cfg)
-        ):
-            bo_date = str(latest["date"])
+        lu_date = find_sealed_limit_up_breakout_date(row, df, pivot, full_cfg)
+        if lu_date:
+            bo_date = lu_date
             is_direct_limit_up_breakout = True
         else:
             return None, None
@@ -767,7 +859,7 @@ def evaluate_breakout_or_retest(
         matches = df.index[df["date"] == bo_date].tolist()
         if not matches:
             later = df.index[df["date"] >= bo_date].tolist()
-            bo_idx = later[0] if later else len(df) - 1
+            bo_idx = later[0] if later else None
         else:
             bo_idx = matches[0]
     else:
@@ -775,42 +867,63 @@ def evaluate_breakout_or_retest(
 
     if bo_idx is None or df is None or df.empty:
         bo_days = int(safe_float(row.get("breakout_days"), 0))
-        peak = max(close, pivot)
-        win_low, win_high = compute_retest_window_bounds(pivot, peak, peak, rt_cfg)
         if bo_days == 0 or state == "POST_BREAKOUT_HOT":
             sig_type = "BREAKOUT"
             w_kind = "ROLLING_RETEST_REF"
-            has_win = False
         else:
-            if close < win_low:
-                return None, "收盘跌破回踩窗口下沿"
+            if close < pivot:
+                return None, "收盘跌破结构Pivot（缺日线待核验）"
             sig_type = "RETEST"
             w_kind = "RETEST_WINDOW"
-            has_win = True
+        issue_desc = (
+            f"点时前复权失败（{data_issue}），已禁用未复权原始日线"
+            if data_issue
+            else "本地日线历史缺失或未覆盖突破日"
+        )
+        pending_facts = (
+            [
+                make_fact("momentum", "突破推进", "待确认", "缺少前复权波段日线，未推算波段高点", "neutral"),
+                make_fact("volume", "量能配合", "待确认", "缺少前复权日线量能序列", "neutral"),
+                make_fact("retention", "收盘留存", "待确认", "缺少突破日及后续日内高低价", "neutral"),
+                make_fact("structure", "结构底色", f"{eff_structure_score:.0f} 分", f"固定锚点 Pivot {fmt_price(pivot)} / 失效 {fmt_price(invalid_price)}", "good" if eff_structure_score >= 70 else "neutral"),
+            ]
+            if sig_type == "BREAKOUT"
+            else [
+                make_fact("retention", "突破成果保留", "待确认", "缺少前复权波段高点，不以现价替代", "neutral"),
+                make_fact("volume", "回踩量能", "待确认", "缺少前复权突破与回踩量能序列", "neutral"),
+                make_fact("volatility", "回踩波动", "待确认", "缺少前复权日线 ATR14 基准", "neutral"),
+                make_fact("anchors", "固定结构锚点", f"Pivot {fmt_price(pivot)}", f"结构失效位 {fmt_price(invalid_price)} · 现价 {fmt_price(close)}", "neutral"),
+            ]
+        )
         return build_signal_record(
             row=row,
             signal_type=sig_type,
             structure_pivot=pivot,
             structure_invalid_price=invalid_price,
-            has_window=has_win,
+            has_window=False,
             window_kind=w_kind,
-            window_low=win_low,
-            window_high=win_high,
+            window_low=None,
+            window_high=None,
             window_days=max(1, bo_days),
-            window_position_pct=round_num(clamp((close - win_low) / max(0.01, win_high - win_low) * 100.0, 0.0, 100.0), 1),
-            signal_facts=[],
-            signal_evidence=["本地日线历史缺失，仅基于策略库快照维持基础追踪。"],
-            window_rule_note=f"回踩参考窗口 {fmt_price_range(win_low, win_high)}，固定结构失效位 {fmt_price(invalid_price)}。",
+            window_position_pct=None,
+            signal_facts=pending_facts,
+            signal_evidence=[
+                f"{issue_desc}，仅保留策略库已核验的固定双锚点（Pivot {fmt_price(pivot)} / 失效位 {fmt_price(invalid_price)}）。",
+                "波段高点、回踩窗口区间与突破成果保留率均标为待确认，不使用现价或未复权原始行情替代。",
+            ],
+            window_rule_note=f"数据待确认（{issue_desc}）：固定结构锚点 Pivot {fmt_price(pivot)} / 失效位 {fmt_price(invalid_price)}，回踩窗口与成果保留率待补齐前复权日线后核验。",
             vol_stats=compute_volatility_stats(None),
             extra={
                 "breakout_date": bo_date or trade_date_iso,
                 "breakout_days": bo_days,
-                "breakout_wave_days": max(1, bo_days + 1) if sig_type == "BREAKOUT" else 1,
-                "breakout_peak": round_price(peak),
-                "breakout_peak_close": round_price(peak),
-                "breakout_gain_pct": round_num((peak / pivot - 1.0) * 100.0, 2),
-                "retention_pct": round_num((close - pivot) / (peak - pivot) * 100.0, 1) if peak > pivot else None,
+                "breakout_wave_days": None,
+                "breakout_peak": None,
+                "breakout_peak_close": None,
+                "breakout_gain_pct": None,
+                "retention_pct": None,
                 "limit_up_exempt": False,
+                "data_incomplete": True,
+                "data_incomplete_reason": issue_desc,
                 "structure_score_display": round_num(eff_structure_score, 2),
             },
         ), None
@@ -843,7 +956,9 @@ def evaluate_breakout_or_retest(
     any_limit_up = bo_limit_up
     prior_failed_attempts = 0
     last_failed_date: str | None = None
+    last_failed_reason: str | None = None
     allow_rebreakout = bool(bo_cfg.get("allow_rebreakout_after_failed_pivot", True))
+    code_str = row.get("code", "")
 
     for i in range(bo_idx + 1, last_idx + 1):
         bar = df.iloc[i]
@@ -854,13 +969,14 @@ def evaluate_breakout_or_retest(
         if b_close < invalid_price:
             return None, "收盘跌破结构失效位"
 
-        day_limit_up = is_sealed_limit_up(bar, row.get("code", ""), full_cfg)
+        day_limit_up = is_sealed_limit_up(bar, code_str, full_cfg)
 
         if phase == "WAVE_ACTIVE":
             if b_close < pivot:
                 phase = "BREAKOUT_FAILED_PENDING"
                 prior_failed_attempts += 1
                 last_failed_date = b_date
+                last_failed_reason = "回踩收盘跌破窗口下沿"
             elif b_high > peak_high or b_close > peak_close or day_limit_up:
                 peak_high = max(peak_high, b_high)
                 peak_close = max(peak_close, b_close)
@@ -872,24 +988,44 @@ def evaluate_breakout_or_retest(
                     phase = "BREAKOUT_FAILED_PENDING"
                     prior_failed_attempts += 1
                     last_failed_date = b_date
+                    last_failed_reason = "回踩收盘跌破窗口下沿"
                 else:
-                    phase = "RETEST"
+                    retest_exit = _check_retest_bar_exit(
+                        df, i, wave_start_idx, peak_idx, wave_bo_idx, bo_vol, code_str, rt_cfg
+                    )
+                    if retest_exit is not None:
+                        phase = "BREAKOUT_FAILED_PENDING"
+                        prior_failed_attempts += 1
+                        last_failed_date = b_date
+                        last_failed_reason = retest_exit
+                    else:
+                        phase = "RETEST"
         elif phase == "RETEST":
             w_low, _ = compute_retest_window_bounds(pivot, peak_close, peak_high, rt_cfg)
             if b_close < w_low:
                 phase = "BREAKOUT_FAILED_PENDING"
                 prior_failed_attempts += 1
                 last_failed_date = b_date
-            elif resumes_breakout_from_retest(bar, peak_high, peak_close, pivot, row.get("code", ""), full_cfg):
+                last_failed_reason = "回踩收盘跌破窗口下沿"
+            elif resumes_breakout_from_retest(bar, peak_high, peak_close, pivot, code_str, full_cfg):
                 phase = "WAVE_ACTIVE"
                 wave_start_idx = i
                 peak_high = max(peak_high, b_high)
                 peak_close = max(peak_close, b_close)
                 peak_idx = i
                 any_limit_up = any_limit_up or day_limit_up
+            else:
+                retest_exit = _check_retest_bar_exit(
+                    df, i, wave_start_idx, peak_idx, wave_bo_idx, bo_vol, code_str, rt_cfg
+                )
+                if retest_exit is not None:
+                    phase = "BREAKOUT_FAILED_PENDING"
+                    prior_failed_attempts += 1
+                    last_failed_date = b_date
+                    last_failed_reason = retest_exit
         else:  # BREAKOUT_FAILED_PENDING
             if allow_rebreakout:
-                re_ok, re_limit_up, _ = is_valid_breakout_bar(bar, pivot, row.get("code", ""), full_cfg)
+                re_ok, re_limit_up, _ = is_valid_breakout_bar(bar, pivot, code_str, full_cfg)
                 if re_ok:
                     phase = "WAVE_ACTIVE"
                     wave_bo_idx = i
@@ -911,11 +1047,13 @@ def evaluate_breakout_or_retest(
                 full_cfg,
                 allow_post_breakout_reset=True,
                 prior_failed_date=last_failed_date,
+                prior_failed_reason=last_failed_reason,
+                data_issue=data_issue,
             )
             if acc_record is not None:
                 return acc_record, None
-            return None, f"突破失效后未满足回流蓄力：{acc_reason}" if acc_reason else "回踩收盘跌破窗口下沿"
-        return None, "回踩收盘跌破窗口下沿"
+            return None, f"突破失效后未满足回流蓄力：{acc_reason}" if acc_reason else (last_failed_reason or "回踩收盘跌破窗口下沿")
+        return None, last_failed_reason or "回踩收盘跌破窗口下沿"
 
     active_bo_date = str(df.iloc[wave_bo_idx].get("date") or bo_date)
     window_low, window_high = compute_retest_window_bounds(pivot, peak_close, peak_high, rt_cfg)
@@ -971,9 +1109,10 @@ def evaluate_breakout_or_retest(
             f"实时滚动回踩参考窗口：{fmt_price_range(window_low, window_high)}（按最大回吐 60% 并以 Pivot 为硬底线随新高动态上移）。",
         ]
         if prior_failed_attempts > 0:
+            fail_tag = f"（{last_failed_reason}）" if last_failed_reason else ""
             evidence.insert(
                 0,
-                f"前序试探突破曾于 {last_failed_date or '前期'} 收盘回破 Pivot 失效，本轮于 {active_bo_date} 放量重启新一轮突破（波段起点与峰值已重置）。",
+                f"前序试探突破曾于 {last_failed_date or '前期'} 失效{fail_tag}，本轮于 {active_bo_date} 放量重启新一轮突破（波段起点与峰值已重置）。",
             )
         win_pos = clamp((close - window_low) / max(0.01, window_high - window_low) * 100.0, 0.0, 100.0)
         return build_signal_record(
@@ -1071,9 +1210,10 @@ def evaluate_breakout_or_retest(
         f"回踩均量为突破波段 {fmt_pct(retest_vol_ratio * 100 if retest_vol_ratio is not None else None, 0)}；近3日波动相对 ATR14 为 {fmt_ratio(vcr)}；{stab_label}。",
     ]
     if prior_failed_attempts > 0:
+        fail_tag = f"（{last_failed_reason}）" if last_failed_reason else ""
         evidence.insert(
             0,
-            f"前序试探突破曾于 {last_failed_date or '前期'} 回破 Pivot 失效，本轮于 {active_bo_date} 放量重启突破后进入当前回踩窗口。",
+            f"前序试探突破曾于 {last_failed_date or '前期'} 失效{fail_tag}，本轮于 {active_bo_date} 放量重启突破后进入当前回踩窗口。",
         )
     win_pos = clamp((close - window_low) / max(0.01, window_high - window_low) * 100.0, 0.0, 100.0)
     return build_signal_record(
@@ -1177,6 +1317,8 @@ def build_signal_record(
         "prior_failed_breakouts": int(extra.get("prior_failed_breakouts", 0) or 0),
         "reset_from_failed_breakout": bool(extra.get("reset_from_failed_breakout", False)),
         "last_failed_breakout_date": extra.get("last_failed_breakout_date"),
+        "data_incomplete": bool(extra.get("data_incomplete", False)),
+        "data_incomplete_reason": extra.get("data_incomplete_reason"),
         "volume": round_volume(row.get("volume")),
         "vol_ma5": round_volume(row.get("vol_ma5")),
         "vol_ma20": round_volume(row.get("vol_ma20")),
@@ -1229,11 +1371,13 @@ def build_signal_plan(
             continue
         eligible_rows.append(row)
 
+    adjustment_errors: dict[str, str] = {}
     if bars_by_code is None:
         raw_bars = load_adjusted_bars_for_codes(
             [row.get("code", "") for row in eligible_rows],
             run_date,
             market_db_path=market_db_path,
+            errors_out=adjustment_errors,
         )
     else:
         raw_bars = {normalize_code(k): v for k, v in bars_by_code.items()}
@@ -1244,9 +1388,10 @@ def build_signal_plan(
     for idx, row in enumerate(eligible_rows, 1):
         code = normalize_code(row.get("code"))
         df = prepared_bars.get(code)
-        record, reason = evaluate_breakout_or_retest(row, df, run_date, cfg)
-        if record is None and post_breakout_state(row) == "PRE_BREAKOUT":
-            record, reason = evaluate_accumulation(row, df, cfg)
+        issue = adjustment_errors.get(code)
+        record, reason = evaluate_breakout_or_retest(row, df, run_date, cfg, data_issue=issue)
+        if record is None and reason is None and post_breakout_state(row) == "PRE_BREAKOUT":
+            record, reason = evaluate_accumulation(row, df, cfg, data_issue=issue)
         if record is not None:
             signals.append(record)
         elif reason:
@@ -1281,6 +1426,9 @@ def build_signal_plan(
         "breakout_total": len(by_type["BREAKOUT"]),
         "retest_total": len(by_type["RETEST"]),
         "excluded_total": len(excluded),
+        "adjustment_warnings": [
+            {"code": code, "reason": msg} for code, msg in sorted(adjustment_errors.items())
+        ],
         "llm": {
             "status": "skipped",
             "reason": "disabled",

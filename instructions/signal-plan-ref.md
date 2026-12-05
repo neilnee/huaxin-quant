@@ -24,12 +24,12 @@
 ### 2. 突破信号（`BREAKOUT`）与封板豁免
 
 - 板块涨停判定基准：主板 `9.5%`、创业板/科创板（`300/301/688/689`）`19.5%`、北交所（`4/8/92`）`29.5%`。
-- 封板缩量豁免：`daily_return_pct >= limit_threshold` 且 `close >= high × 0.998`，豁免突破放量要求并记录 `limit_up_exempt = true`。
-- 连续突破追踪：自 `structure_breakout_date` 至目标日维护显式三态状态机（`WAVE_ACTIVE` / `RETEST` / `BREAKOUT_FAILED_PENDING`）：
-  - 在 `WAVE_ACTIVE` 下，只要收盘守住 `Pivot` 且满足 `high > prev_peak_high`、`close > prev_peak_close` 或触发封板，即延续 `BREAKOUT` 并更新高点；首次未创新高则校验回踩窗口下沿，守住即切入 `RETEST`。
-  - 在 `RETEST` 下，须满足 `high > prev_peak_high`、封板，或放量强阳创收盘新高（`close > prev_peak_close` 且量能不低于 20/5 日均量、收阳且收盘留存 `>= min_close_position`）才重新切回 `BREAKOUT`。
-  - 在任意突破/回踩日，若收盘跌破 `window_low`（以 `Pivot` 为硬底线），本轮突破波段立即判失效并转入 `BREAKOUT_FAILED_PENDING`（不永久终止整轮结构，除非收盘跌破 `structure_invalid_price`）。
+- 封板缩量豁免：`daily_return_pct >= limit_threshold` 且 `close >= high × 0.998`，豁免突破放量要求并记录 `limit_up_exempt = true`。当模型二仍处于 `PRE_BREAKOUT` 时，在最近收缩段结束后的观察期内（不超过 `max_days_after_breakout`）扫描首个满足封板且收盘站上 `Pivot × min_close_above_pivot_ratio` 的交易日作为突破起点，再交由统一三态状态机跨日追踪。
+- 连续突破追踪：自突破起点至目标日维护显式三态状态机（`WAVE_ACTIVE` / `RETEST` / `BREAKOUT_FAILED_PENDING`）：
+  - 在 `WAVE_ACTIVE` 下，只要收盘守住 `Pivot` 且满足 `high > prev_peak_high`、`close > prev_peak_close` 或触发封板，即延续 `BREAKOUT` 并更新高点；首次未创新高则校验回踩窗口下沿、回踩量能及放量暴跌条件，全部通过才切入 `RETEST`。
+  - 在 `RETEST` 下，逐日检查以下退出事件：收盘跌破 `window_low`（含 `Pivot` 硬底线）、累计回踩均量超过突破波段均量（`retest_volume_ratio > 1.0`）、命中 `FAILED_RETEST_SELLING`、或超出高点后/突破后最长观察期；任一命中即在当日切入 `BREAKOUT_FAILED_PENDING`，后续不再无提示恢复原回踩窗口。未退出时，须满足 `high > prev_peak_high`、封板，或放量强阳创收盘新高（`close > prev_peak_close` 且量能不低于 20/5 日均量、收阳且收盘留存 `>= min_close_position`）才重新切回 `BREAKOUT`。
   - 在 `BREAKOUT_FAILED_PENDING` 下，若后续交易日重新通过完整突破质量门槛（含封板豁免），立即重置 `breakout_date / wave_start_idx / peak_high / peak_close` 开启新一轮 `BREAKOUT`；若截至目标日仍停留在 `[window_low, Pivot]` 且满足全部蓄力窗口门槛，则回流 `ACCUMULATION` 并记录 `reset_from_failed_breakout = true`。
+- 缺日线或点时前复权失败降级：前复权抛 `ValueError` 时禁止回退使用原始 OHLC，记录复权警告并按缺日线降级；突破/回踩标的在缺日线时仅输出固定双锚点，`has_window=false`，`window_low / window_high / breakout_peak / breakout_peak_close / retention_pct` 置 `null` 并标记 `data_incomplete=true`，页面显示“待确认”且不在标尺上绘制伪造窗口区。
 
 ### 3. 回踩窗口（`RETEST`）与滚动参考
 

@@ -1,38 +1,11 @@
 {
-  "strategy_version": "model4_signal_plan_v9",
-  "description": "Signal Plan parameters. This model-4 signal layer reads Model 2 Quant snapshots from SQLite and emits next-session price/volume setup plans.",
+  "strategy_version": "model4_signal_window_v1",
+  "schema_version": "signal_window_v1",
+  "description": "Model 4 Signal & Window Tracker. Builds fixed VCP structure anchors, three objective signals (ACCUMULATION / BREAKOUT / RETEST), two tracking windows with volume/volatility gates, and factual metrics sorted by V10 structure score.",
   "outputs": {
     "plan_dir": "signal_plan"
   },
   "candidate_rules": {
-    "allowed_new_stages": [
-      "VCP_FORMING",
-      "VCP_MATURE",
-      "VCP_TIGHT"
-    ],
-    "allowed_follow_signals": [
-      "PULLBACK_BUY",
-      "BREAKOUT_BUY",
-      "RETEST_BUY"
-    ],
-    "forming_new_gate": {
-      "min_structure_score": 80.0,
-      "max_risk_score": 15.0,
-      "allowed_volume_patterns": ["decreasing", "drying"],
-      "min_pivot_distance_pct": -8.0,
-      "required_post_breakout_state": "PRE_BREAKOUT"
-    },
-    "post_breakout_early_gate": {
-      "min_structure_score": 55.0,
-      "max_risk_score": 15.0,
-      "min_prior_breakout_score": 40.0,
-      "target_quality": "B",
-      "allowed_volume_patterns": ["decreasing", "drying"],
-      "min_pivot_distance_pct": -12.0,
-      "required_post_breakout_state": "PRE_BREAKOUT",
-      "required_context_tag": "之前已有突破并强势整理"
-    },
-    "min_structure_score": 60.0,
     "risk_block_min_score": 40.0,
     "hard_risk_flags": [
       "OVERHEAT_CHG5",
@@ -41,24 +14,57 @@
       "DEEP_FALL"
     ]
   },
-  "quality_rules": {
-    "A": {
-      "min_structure_score": 80.0,
-      "max_risk_score": 15.0
+  "accumulation": {
+    "min_structure_score": 60.0,
+    "min_contractions": 2,
+    "require_rising_low": true,
+    "max_volume_dry_up": 1.0,
+    "max_volatility_ratio": 0.95,
+    "exclude_down_day_return_pct": -4.0,
+    "exclude_down_day_vol_ratio": 1.5,
+    "exclude_three_down_vol_ratio": 1.2,
+    "volatility_lookback_days": 3,
+    "atr_period": 14
+  },
+  "breakout": {
+    "min_structure_score": 55.0,
+    "min_close_above_pivot_ratio": 1.005,
+    "min_volume_ratio": 1.0,
+    "resume_min_volume_ratio": 1.0,
+    "max_upper_shadow_ratio": 0.38,
+    "min_close_position": 0.55,
+    "allow_rebreakout_after_failed_pivot": true,
+    "allow_accumulation_after_failed_pivot": true,
+    "limit_up_pct": {
+      "mainboard": 9.5,
+      "growth": 19.5,
+      "beijing": 29.5
     },
-    "B": {
-      "min_structure_score": 65.0,
-      "max_risk_score": 30.0
-    },
-    "main_table_qualities": [
-      "A",
-      "B"
-    ]
+    "limit_up_close_to_high_ratio": 0.998
+  },
+  "retest": {
+    "min_structure_score": 55.0,
+    "max_pullback_ratio": 0.60,
+    "pivot_cushion_pct": 1.5,
+    "min_pivot_floor_ratio": 1.0,
+    "max_retest_volume_ratio": 1.0,
+    "max_days_after_peak": 15,
+    "max_days_after_breakout": 20,
+    "volatility_lookback_days": 3,
+    "atr_period": 14,
+    "failed_retest_selling": {
+      "mainboard_drop_pct": 7.0,
+      "growth_board_drop_pct": 10.0,
+      "beijing_drop_pct": 15.0,
+      "atr14_multiple": 2.0,
+      "atr14_threshold_cap_of_limit": 0.75,
+      "volume_vs_breakout": 0.8,
+      "volume_vs_post_avg": 1.35
+    }
   },
   "position_guidance": {
-    "strategy_version": "signal_position_guidance_v3",
-    "eligible_setup_qualities": ["A", "B"],
-    "eligible_setup_signals": ["PULLBACK_BUY", "BREAKOUT_BUY", "RETEST_BUY"],
+    "strategy_version": "signal_position_guidance_v4",
+    "eligible_signal_types": ["ACCUMULATION", "BREAKOUT", "RETEST"],
     "market_position_pct": {
       "OFFENSIVE": [0, 80],
       "SELECTIVE": [40, 60],
@@ -78,79 +84,9 @@
     "default_maximum_requests_per_publish": 5,
     "hard_maximum_requests_per_publish": 10
   },
-  "breakout_buy": {
-    "close_buffer_ratio": 1.01,
-    "max_close_extension_ratio": 1.08,
-    "ideal_low_ratio": 1.02,
-    "ideal_high_ratio": 1.05,
-    "overextended_ratio": 1.08,
-    "volume_ma20_ratio": 1.0,
-    "volume_ma5_ratio": 1.0,
-    "ideal_volume_min_ratio": 1.5,
-    "invalid_pivot_ratio": 0.97
-  },
-  "breakout_follow": {
-    "close_buffer_ratio": 1.01,
-    "max_close_extension_ratio": 1.08,
-    "ideal_low_ratio": 1.02,
-    "ideal_high_ratio": 1.05,
-    "overextended_ratio": 1.08,
-    "volume_ma20_ratio": 1.0,
-    "volume_ma5_ratio": 1.0,
-    "ideal_volume_min_ratio": 1.5,
-    "invalid_pivot_ratio": 0.98
-  },
-  "pullback_buy": {
-    "support_anchor_order": [
-      "MA20",
-      "MA60",
-      "last_contraction_low",
-      "support_price"
-    ],
-    "trigger_low_ratio": 0.96,
-    "trigger_high_ratio": 1.03,
-    "ideal_low_ratio": 0.995,
-    "ideal_high_ratio": 1.015,
-    "volume_max_ratio": 0.9,
-    "ideal_volume_max_ratio": 0.8,
-    "invalid_anchor_ratio": 0.97,
-    "invalid_low_ratio": 0.98
-  },
-  "pullback_follow": {
-    "trigger_low_ratio": 0.96,
-    "trigger_high_ratio": 1.03,
-    "ideal_low_ratio": 0.995,
-    "ideal_high_ratio": 1.01,
-    "volume_max_ratio": 0.9,
-    "ideal_volume_max_ratio": 0.8,
-    "invalid_anchor_ratio": 0.97,
-    "invalid_low_ratio": 0.98
-  },
-  "retest_buy": {
-    "trigger_low_ratio": 0.99,
-    "trigger_high_ratio": 1.005,
-    "ideal_low_ratio": 0.995,
-    "ideal_high_ratio": 1.002,
-    "pullback_volume_max_ratio": 0.7,
-    "ideal_pullback_volume_max_ratio": 0.55,
-    "invalid_pivot_ratio": 0.97
-  },
-  "retest_follow": {
-    "trigger_low_ratio": 0.995,
-    "trigger_high_ratio": 1.02,
-    "ideal_low_ratio": 1.0,
-    "ideal_high_ratio": 1.01,
-    "volume_max_ratio": 0.9,
-    "ideal_volume_max_ratio": 0.75,
-    "invalid_pivot_ratio": 0.98
-  },
   "reporting": {
     "llm_enabled": false,
-    "main_limit": 30,
-    "watch_limit": 30,
-    "data_issue_limit": 20,
-    "llm_max_tokens": 2000,
-    "llm_batch_size": 10,
+    "main_limit": 40,
     "volume_display_unit": "wan_shou"
   }
 }

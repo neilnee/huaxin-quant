@@ -1,26 +1,35 @@
 #!/usr/bin/env python3
 """
-Signal Plan: next-session concrete setup plans for valid Model 2 VCP structures.
+Signal Window Tracker (Model 4 Signal Discovery layer).
 
-This model-4 signal layer reads Quant from the strategy database and
-writes signal_plan/signal_plan_<YYMMDD>.json plus Markdown. It does not update
-Bloom state, position ledgers, or Model 2 decisions.
+Reads same-day Model 2 Quant snapshots from strategy_data.sqlite and
+point-in-time adjusted daily OHLCV bars from market_data.sqlite to emit:
+  - Two fixed VCP structure anchors: structure_invalid_price & structure_pivot
+  - Three mutually exclusive signals: ACCUMULATION / BREAKOUT / RETEST
+  - Two tracking windows: accumulation window & retest window (plus rolling
+    retest reference while a breakout wave is active)
+  - Objective factual metrics (sorted strictly by V10 structure_score)
 """
+
+from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
 
-import requests
+import pandas as pd
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from scripts.shared import PROJECT_ROOT
 from scripts.strategy_config import load_strategy_config
 from scripts.progress_utils import ProgressTracker
+from scripts.data.corporate_actions import apply_point_in_time_qfq, load_actions
 from scripts.data.strategy_data_store import (
     connect as connect_strategy_db,
     document_dates as strategy_document_dates,
@@ -33,8 +42,22 @@ from scripts.data.strategy_data_store import (
 STRATEGY_FILE = "04-signal-plan.json"
 CONFIG, STRATEGY_PATH = load_strategy_config(STRATEGY_FILE)
 STRATEGY_VERSION = CONFIG["strategy_version"]
+SCHEMA_VERSION = CONFIG.get("schema_version", "signal_window_v1")
 
 PLAN_DIR = Path(PROJECT_ROOT) / CONFIG["outputs"]["plan_dir"]
+MARKET_DB = Path(PROJECT_ROOT) / "cache" / "market_data" / "market_data.sqlite"
+
+SIGNAL_LABELS = {
+    "ACCUMULATION": "蓄力窗口",
+    "BREAKOUT": "突破中",
+    "RETEST": "回踩窗口",
+}
+
+WINDOW_KIND_LABELS = {
+    "ACCUMULATION_WINDOW": "蓄力观察窗口",
+    "ROLLING_RETEST_REF": "滚动回踩参考窗口",
+    "RETEST_WINDOW": "突破回踩承接窗口",
+}
 
 
 def normalize_date_arg(value):
@@ -48,12 +71,17 @@ def normalize_date_arg(value):
     raise ValueError("date must be YYMMDD or YYYY-MM-DD")
 
 
+def iso_from_yy(date_yy: str) -> str:
+    return datetime.strptime(date_yy, "%y%m%d").strftime("%Y-%m-%d")
+
+
 def safe_float(value, default=None):
     try:
         if value in (None, ""):
             return default
-        return float(value)
-    except Exception:
+        number = float(value)
+        return number if math.isfinite(number) else default
+    except (TypeError, ValueError):
         return default
 
 
@@ -78,20 +106,27 @@ def as_list(value):
 
 
 def round_price(value):
-    value = safe_float(value)
-    return None if value is None else round(value, 2)
+    number = safe_float(value)
+    return None if number is None else round(number, 2)
+
+
+def round_num(value, digits=2):
+    number = safe_float(value)
+    return None if number is None else round(number, digits)
 
 
 def round_volume(value):
-    value = safe_float(value)
-    return None if value is None else int(round(value))
+    number = safe_float(value)
+    return None if number is None else int(round(number))
+
+
+def clamp(value, lo, hi):
+    return max(lo, min(hi, value))
 
 
 def fmt_price(value):
-    value = safe_float(value)
-    if value is None:
-        return "-"
-    return f"{value:.2f}"
+    number = safe_float(value)
+    return "-" if number is None else f"{number:.2f}"
 
 
 def fmt_price_range(low, high):
@@ -101,46 +136,20 @@ def fmt_price_range(low, high):
         return f"{fmt_price(high)}以下"
     if high is None:
         return f"{fmt_price(low)}以上"
-    return f"{fmt_price(low)}-{fmt_price(high)}"
+    return f"{fmt_price(low)}–{fmt_price(high)}"
 
 
-def fmt_volume_value(value):
-    value = safe_float(value)
-    if value is None:
+def fmt_pct(value, digits=1, signed=False):
+    number = safe_float(value)
+    if number is None:
         return "-"
-    wan = value / 10000.0
-    if wan >= 100:
-        return f"{wan:.0f}万手"
-    if wan >= 10:
-        return f"{wan:.1f}万手"
-    return f"{wan:.2f}万手"
+    prefix = "+" if signed and number > 0 else ""
+    return f"{prefix}{number:.{digits}f}%"
 
 
-def fmt_volume_range(low, high):
-    if low in (None, 0) and high is None:
-        return "-"
-    if low in (None, 0):
-        return f"{fmt_volume_value(high)}以下"
-    if high is None:
-        return f"{fmt_volume_value(low)}以上"
-    return f"{fmt_volume_value(low)}-{fmt_volume_value(high)}"
-
-
-def fmt_a_price_range(row):
-    if row.get("target_quality") != "A":
-        return "-"
-    return fmt_price_range(row.get("ideal_price_low"), row.get("ideal_price_high"))
-
-
-def fmt_a_volume_range(row):
-    if row.get("target_quality") != "A":
-        return "-"
-    return fmt_volume_range(row.get("ideal_volume_min"), row.get("ideal_volume_max"))
-
-
-def fmt_quality_label(value):
-    value = str(value or "").strip()
-    return f"{value}级" if value in {"A", "B", "C"} else value
+def fmt_ratio(value, digits=2, suffix="x"):
+    number = safe_float(value)
+    return "-" if number is None else f"{number:.{digits}f}{suffix}"
 
 
 def _load_dotenv():
@@ -160,94 +169,42 @@ def _load_dotenv():
                 os.environ[key] = value
 
 
-def required_fields_missing(row, fields):
-    missing = []
-    for field in fields:
-        if safe_float(row.get(field)) is None:
-            missing.append(field)
-    return missing
+def normalize_code(code) -> str:
+    match = re.search(r"\d{6}", str(code or ""))
+    return match.group(0) if match else str(code or "").strip()
 
 
-def risk_flags(row):
+def board_limit_pct(code: str, limits_cfg: dict) -> float:
+    code = normalize_code(code)
+    if code.startswith(("300", "301", "688", "689")):
+        return float(limits_cfg.get("growth", 19.5))
+    if code.startswith(("4", "8", "92")):
+        return float(limits_cfg.get("beijing", 29.5))
+    return float(limits_cfg.get("mainboard", 9.5))
+
+
+def board_price_limit(code: str) -> float:
+    code = normalize_code(code)
+    if code.startswith(("300", "301", "688", "689")):
+        return 20.0
+    if code.startswith(("4", "8", "92")):
+        return 30.0
+    return 10.0
+
+
+def risk_flags(row: dict) -> list[str]:
     return [str(flag) for flag in as_list(row.get("structure_risk_flags")) if str(flag)]
 
 
-def risk_blocked(row):
-    rules = CONFIG["candidate_rules"]
+def risk_blocked(row: dict, cfg: dict | None = None) -> bool:
+    rules = (cfg or CONFIG)["candidate_rules"]
     risk_score = safe_float(row.get("structure_risk_score"), 0.0)
     flags = set(risk_flags(row))
     hard = flags.intersection(rules["hard_risk_flags"])
     return risk_score >= rules["risk_block_min_score"] or bool(hard)
 
 
-def target_quality(row):
-    score = safe_float(row.get("structure_score"), 0.0)
-    risk = safe_float(row.get("structure_risk_score"), 0.0)
-    rules = CONFIG["quality_rules"]
-    if score >= rules["A"]["min_structure_score"] and risk <= rules["A"]["max_risk_score"]:
-        return "A"
-    if score >= rules["B"]["min_structure_score"] and risk <= rules["B"]["max_risk_score"]:
-        return "B"
-    return "C"
-
-
-def priority_for_quality(quality):
-    if quality == "A":
-        return "HIGH"
-    if quality == "B":
-        return "MEDIUM"
-    return "LOW"
-
-
-def cap_quality(quality, quality_cap):
-    if quality not in "ABCD" or not quality_cap or quality_cap not in "ABCD":
-        return quality
-    return quality_cap if "ABCD".index(quality) < "ABCD".index(quality_cap) else quality
-
-
-def next_retest_timing(inputs):
-    days_after = safe_float(inputs.get("days_after_breakout"))
-    if days_after is None:
-        return None
-    next_days = int(days_after) + 1
-    min_allowed = int(inputs.get("min_allowed_days_after_breakout", 1))
-    standard_min = int(inputs.get("standard_min_days_after_breakout", inputs.get("min_days_after_breakout", 3)))
-    standard_max = int(inputs.get("standard_max_days_after_breakout", inputs.get("max_days_after_breakout", 10)))
-    max_allowed = int(inputs.get("max_allowed_days_after_breakout", standard_max))
-    if next_days < min_allowed or next_days > max_allowed:
-        return {"timing": "OUTSIDE", "days_after_breakout": next_days, "quality_cap": None}
-    if next_days < standard_min:
-        return {"timing": "FAST", "days_after_breakout": next_days, "quality_cap": None}
-    if next_days <= standard_max:
-        return {"timing": "STANDARD", "days_after_breakout": next_days, "quality_cap": None}
-    return {"timing": "LATE", "days_after_breakout": next_days, "quality_cap": "C"}
-
-
-def max_not_none(*values):
-    nums = [safe_float(v) for v in values if safe_float(v) is not None]
-    return max(nums) if nums else None
-
-
-def min_not_none(*values):
-    nums = [safe_float(v) for v in values if safe_float(v) is not None]
-    return min(nums) if nums else None
-
-
-def choose_support_anchor(row, cfg):
-    for field in cfg["support_anchor_order"]:
-        value = safe_float(row.get(field))
-        if value is not None and value > 0:
-            return field, value
-    return None, None
-
-
-def setup_plan_inputs(row, family):
-    inputs = row.get("setup_plan_inputs") or {}
-    value = inputs.get(family.lower()) or {}
-    return value if isinstance(value, dict) else {}
-
-
-def structure_anchor(row):
+def structure_anchor(row: dict) -> str:
     group = row.get("contraction_group") or []
     if group and isinstance(group[0], dict) and group[0].get("start_date"):
         return str(group[0]["start_date"])
@@ -257,875 +214,1193 @@ def structure_anchor(row):
     return str(row.get("structure_breakout_date") or "unanchored")
 
 
-def post_breakout_state(row):
-    """Return the Model 2 lifecycle state, preserving compatibility with v9 runs."""
+def post_breakout_state(row: dict) -> str:
     return str(row.get("post_breakout_state") or "PRE_BREAKOUT").strip().upper()
 
 
-def lifecycle_plan_permission(row):
-    """State which plan families may use this VCP structure.
+def fixed_structure_anchors(row: dict) -> tuple[float | None, float | None]:
+    """Return the two fixed structure anchors: (structure_invalid_price, structure_pivot).
 
-    A VCP pivot is only actionable as PULLBACK/BREAKOUT before its first valid
-    breakout.  Afterwards, the old contraction cannot be reused as a new
-    setup: a qualifying retest may only produce RETEST plans; all other
-    post-breakout states remain observation or rebuild states.
+    structure_invalid_price stays fixed at the minimum contraction low of the
+    whole VCP group so sub-contraction fluctuations never prematurely ratchet up
+    the overarching structure floor.
     """
     state = post_breakout_state(row)
-    if state == "PRE_BREAKOUT":
-        return {"PULLBACK", "BREAKOUT"}, ""
-    if state == "POST_BREAKOUT_RETEST":
-        return {"RETEST"}, ""
-    if state == "POST_BREAKOUT_HOT":
-        return set(), "突破后延伸中，不生成追高计划"
-    if state == "POST_BREAKOUT_CONSOLIDATING":
-        return set(), "突破后整理中，旧 VCP 不生成买点计划"
-    if state in {"POST_BREAKOUT_FAILED", "POST_BREAKOUT_EXPIRED"}:
-        return set(), "突破后结构已失效，等待重新构建"
-    return set(), f"未知突破后状态 {state}，不生成计划"
+    if state != "PRE_BREAKOUT":
+        pivot = safe_float(
+            row.get("structure_breakout_level")
+            or row.get("structure_pivot")
+            or row.get("pivot_price")
+        )
+    else:
+        pivot = safe_float(row.get("structure_pivot") or row.get("pivot_price"))
+
+    group = row.get("contraction_group") or []
+    invalid = None
+    if group:
+        lows = [
+            safe_float(seg.get("low_price") or seg.get("intraday_low") or seg.get("end_close"))
+            for seg in group
+            if isinstance(seg, dict)
+        ]
+        lows = [val for val in lows if val is not None and val > 0]
+        if lows:
+            invalid = min(lows)
+    if invalid is None:
+        invalid = safe_float(row.get("last_contraction_low"))
+    if invalid is None:
+        invalid = safe_float(row.get("invalid_price"))
+    return round_price(invalid), round_price(pivot)
 
 
-def new_plan_stage_allowed(row):
-    rules = CONFIG["candidate_rules"]
-    stage = row.get("structure_stage")
-    if stage == "VCP_EARLY":
-        return post_breakout_early_plan_allowed(row)
-    if stage not in rules["allowed_new_stages"]:
-        return False
-    if stage != "VCP_FORMING":
-        return True
-    gate = rules["forming_new_gate"]
-    return all([
-        safe_float(row.get("structure_score"), 0.0) >= gate["min_structure_score"],
-        safe_float(row.get("structure_risk_score"), 0.0) <= gate["max_risk_score"],
-        row.get("volume_pattern") in set(gate["allowed_volume_patterns"]),
-        safe_float(row.get("pivot_distance"), -999.0) >= gate["min_pivot_distance_pct"],
-        post_breakout_state(row) == gate["required_post_breakout_state"],
-    ])
+def load_adjusted_bars_for_codes(
+    codes: list[str],
+    trade_date_iso: str,
+    market_db_path: Path | None = None,
+    lookback_rows: int = 80,
+) -> dict[str, pd.DataFrame]:
+    """Load point-in-time qfq OHLCV history up to trade_date_iso for codes."""
+    db_path = Path(market_db_path or MARKET_DB)
+    if not codes or not db_path.exists():
+        return {}
+    result: dict[str, pd.DataFrame] = {}
+    unique_codes = list(dict.fromkeys(normalize_code(c) for c in codes if normalize_code(c)))
+    with sqlite3.connect(str(db_path)) as conn:
+        for code in unique_codes:
+            raw_rows = conn.execute(
+                """SELECT trade_date, open, high, low, close, volume
+                     FROM daily_bars
+                    WHERE code=? AND trade_date<=?
+                    ORDER BY trade_date DESC
+                    LIMIT ?""",
+                (code, trade_date_iso, lookback_rows),
+            ).fetchall()
+            if not raw_rows:
+                continue
+            raw_rows.reverse()
+            frame = pd.DataFrame(
+                raw_rows, columns=["date", "open", "high", "low", "close", "volume"]
+            )
+            for col in ("open", "high", "low", "close", "volume"):
+                frame[col] = pd.to_numeric(frame[col], errors="coerce")
+            frame = frame.dropna(subset=["open", "high", "low", "close"]).reset_index(drop=True)
+            if frame.empty:
+                continue
+            actions = load_actions(conn, code, trade_date_iso)
+            if actions:
+                try:
+                    frame, _ = apply_point_in_time_qfq(frame, actions, trade_date_iso)
+                except ValueError:
+                    pass
+            result[code] = frame
+    return result
 
 
-def post_breakout_early_plan_allowed(row):
-    gate = CONFIG["candidate_rules"].get("post_breakout_early_gate") or {}
-    return all([
-        bool(gate),
-        row.get("structure_stage") == "VCP_EARLY",
-        row.get("prior_breakout_context_tag") == gate.get("required_context_tag"),
-        safe_float(row.get("prior_breakout_bonus_score"), -1.0)
-        >= gate.get("min_prior_breakout_score", 0.0),
-        safe_float(row.get("structure_score"), 0.0) >= gate.get("min_structure_score", 0.0),
-        safe_float(row.get("structure_risk_score"), 999.0) <= gate.get("max_risk_score", 999.0),
-        row.get("volume_pattern") in set(gate.get("allowed_volume_patterns", [])),
-        safe_float(row.get("pivot_distance"), -999.0) >= gate.get("min_pivot_distance_pct", -999.0),
-        post_breakout_state(row) == gate.get("required_post_breakout_state", "PRE_BREAKOUT"),
-        normalize_bool((setup_plan_inputs(row, "pullback") or {}).get("post_breakout_early_context")),
-    ])
-
-
-def post_breakout_early_target_quality(row):
-    """Map the qualified early rebuild to its existing Plan quality field."""
-    if not post_breakout_early_plan_allowed(row):
+def prepare_bars(frame: pd.DataFrame | None) -> pd.DataFrame | None:
+    if frame is None or frame.empty:
         return None
-    quality = str(
-        CONFIG["candidate_rules"].get("post_breakout_early_gate", {}).get("target_quality") or "B"
-    ).upper()
-    return quality if quality in {"A", "B", "C"} else "B"
+    df = frame.copy()
+    if "trade_date" in df.columns and "date" not in df.columns:
+        df["date"] = df["trade_date"]
+    df["date"] = df["date"].astype(str).str.slice(0, 10)
+    for col in ("open", "high", "low", "close", "volume"):
+        df[col] = pd.to_numeric(df[col], errors="coerce")
+    df = df.dropna(subset=["open", "high", "low", "close"]).sort_values("date").reset_index(drop=True)
+    if df.empty:
+        return None
+    prev_close = df["close"].shift(1)
+    df["prev_close"] = prev_close
+    df["daily_return_pct"] = (df["close"] / prev_close - 1.0) * 100.0
+    hl = (df["high"] - df["low"]).abs()
+    hpc = (df["high"] - prev_close).abs()
+    lpc = (df["low"] - prev_close).abs()
+    df["tr"] = pd.concat([hl, hpc, lpc], axis=1).max(axis=1)
+    df["atr14"] = df["tr"].rolling(14, min_periods=5).mean()
+    df["atr14_pct"] = (df["atr14"] / df["close"]) * 100.0
+    base_price = prev_close.where(prev_close > 0, df["open"])
+    df["range_pct"] = ((df["high"] - df["low"]) / base_price) * 100.0
+    df["vol_ma5"] = df["volume"].rolling(5, min_periods=1).mean()
+    df["vol_ma20"] = df["volume"].rolling(20, min_periods=5).mean()
+    return df
 
 
-def base_plan(row, setup_family, plan_action, setup_type, quality):
-    setup_signal = f"{setup_family}_BUY" if setup_family in {"PULLBACK", "BREAKOUT", "RETEST"} else setup_type
+def bar_close_position(bar) -> float:
+    high = safe_float(bar["high"], 0.0)
+    low = safe_float(bar["low"], 0.0)
+    close = safe_float(bar["close"], 0.0)
+    if high <= low:
+        ret = safe_float(bar.get("daily_return_pct"), 0.0)
+        return 1.0 if ret > 0 else 0.0 if ret < 0 else 0.5
+    return clamp((close - low) / (high - low), 0.0, 1.0)
+
+
+def bar_upper_shadow_ratio(bar) -> float:
+    high = safe_float(bar["high"], 0.0)
+    low = safe_float(bar["low"], 0.0)
+    open_p = safe_float(bar["open"], 0.0)
+    close = safe_float(bar["close"], 0.0)
+    if high <= low:
+        return 0.0
+    return clamp((high - max(open_p, close)) / (high - low), 0.0, 1.0)
+
+
+def is_sealed_limit_up(bar, code: str, cfg: dict | None = None) -> bool:
+    bo_cfg = (cfg or CONFIG)["breakout"]
+    ret = safe_float(bar.get("daily_return_pct"))
+    high = safe_float(bar.get("high"))
+    close = safe_float(bar.get("close"))
+    if ret is None or high is None or close is None or high <= 0:
+        return False
+    threshold = board_limit_pct(code, bo_cfg.get("limit_up_pct", {}))
+    ratio = float(bo_cfg.get("limit_up_close_to_high_ratio", 0.998))
+    return ret >= threshold and close >= high * ratio
+
+
+def compute_volatility_stats(df: pd.DataFrame | None, lookback: int = 3) -> dict:
+    if df is None or df.empty:
+        return {
+            "atr14_pct": None,
+            "recent_range_pct": None,
+            "today_range_pct": None,
+            "volatility_contraction_ratio": None,
+            "today_range_vs_atr": None,
+        }
+    latest = df.iloc[-1]
+    atr14_pct = safe_float(latest.get("atr14_pct"))
+    recent_ranges = df["range_pct"].tail(lookback).dropna()
+    recent_range_pct = safe_float(recent_ranges.mean()) if not recent_ranges.empty else None
+    today_range_pct = safe_float(latest.get("range_pct"))
+    vol_ratio = (
+        recent_range_pct / atr14_pct
+        if recent_range_pct is not None and atr14_pct is not None and atr14_pct > 0
+        else None
+    )
+    today_vs_atr = (
+        today_range_pct / atr14_pct
+        if today_range_pct is not None and atr14_pct is not None and atr14_pct > 0
+        else None
+    )
     return {
-        "code": str(row.get("code", "")),
-        "name": row.get("name", ""),
+        "atr14_pct": round_num(atr14_pct, 2),
+        "recent_range_pct": round_num(recent_range_pct, 2),
+        "today_range_pct": round_num(today_range_pct, 2),
+        "volatility_contraction_ratio": round_num(vol_ratio, 2),
+        "today_range_vs_atr": round_num(today_vs_atr, 2),
+    }
+
+
+def compute_retest_window_bounds(
+    pivot: float,
+    peak_close: float,
+    peak_high: float | None = None,
+    retest_cfg: dict | None = None,
+) -> tuple[float, float]:
+    """60% max pullback from closing wave peak with Pivot as a strict hard floor."""
+    cfg = retest_cfg or CONFIG["retest"]
+    max_pb = float(cfg.get("max_pullback_ratio", 0.60))
+    cushion = float(cfg.get("pivot_cushion_pct", 1.5)) / 100.0
+    floor_ratio = float(cfg.get("min_pivot_floor_ratio", 1.0))
+    gain = max(0.0, peak_close - pivot)
+    retrace_low = peak_close - max_pb * gain
+    pivot_floor = pivot * floor_ratio
+    window_low = max(pivot_floor, retrace_low - cushion * pivot)
+    window_high = max(peak_high if peak_high is not None else peak_close, peak_close, pivot)
+    return round_price(window_low), round_price(window_high)
+
+
+def failed_retest_selling(df: pd.DataFrame | None, bo_volume: float, post_volumes: list[float], code: str, cfg: dict) -> bool:
+    if df is None or len(df) < 2:
+        return False
+    latest = df.iloc[-1]
+    if safe_float(latest.get("close"), 0.0) >= safe_float(latest.get("open"), 0.0):
+        return False
+    daily_drop = safe_float(latest.get("daily_return_pct"), 0.0)
+    limit_pct = board_price_limit(code)
+    if limit_pct >= 30.0:
+        base_drop = float(cfg.get("beijing_drop_pct", 15.0))
+    elif limit_pct >= 20.0:
+        base_drop = float(cfg.get("growth_board_drop_pct", 10.0))
+    else:
+        base_drop = float(cfg.get("mainboard_drop_pct", 7.0))
+    atr_pct = safe_float(latest.get("atr14_pct"), 0.0)
+    atr_cap = limit_pct * float(cfg.get("atr14_threshold_cap_of_limit", 0.75))
+    drop_threshold = max(base_drop, min(atr_pct * float(cfg.get("atr14_multiple", 2.0)), atr_cap))
+    if daily_drop > -drop_threshold:
+        return False
+    latest_vol = safe_float(latest.get("volume"), 0.0)
+    prev_avg = sum(post_volumes[:-1]) / len(post_volumes[:-1]) if len(post_volumes) > 1 else 0.0
+    heavy_vs_bo = bo_volume > 0 and latest_vol >= bo_volume * float(cfg.get("volume_vs_breakout", 0.8))
+    heavy_vs_post = prev_avg > 0 and latest_vol >= prev_avg * float(cfg.get("volume_vs_post_avg", 1.35))
+    return heavy_vs_bo or heavy_vs_post
+
+
+def is_valid_breakout_bar(
+    bar: pd.Series,
+    pivot: float,
+    code: str,
+    full_cfg: dict,
+    *,
+    force_limit_up: bool = False,
+) -> tuple[bool, bool, str | None]:
+    """Validate whether a bar qualifies as an initial or restarted breakout."""
+    bo_cfg = full_cfg["breakout"]
+    b_close = safe_float(bar.get("close"), 0.0)
+    day_limit_up = force_limit_up or is_sealed_limit_up(bar, code, full_cfg)
+    if day_limit_up:
+        if b_close < pivot:
+            return False, True, "突破日收盘未有效站上Pivot"
+        return True, True, None
+
+    if b_close < pivot * float(bo_cfg.get("min_close_above_pivot_ratio", 1.005)):
+        return False, False, "突破日收盘未有效站上Pivot"
+
+    b_vol = safe_float(bar.get("volume"), 0.0)
+    vma20 = safe_float(bar.get("vol_ma20"))
+    vma5 = safe_float(bar.get("vol_ma5"))
+    min_vr = float(bo_cfg.get("min_volume_ratio", 1.0))
+    vol_ok = (
+        (vma20 is not None and vma20 > 0 and b_vol >= vma20 * min_vr)
+        or (vma5 is not None and vma5 > 0 and b_vol >= vma5 * min_vr)
+        or (vma20 is None and vma5 is None)
+    )
+    if not vol_ok:
+        return False, False, "突破日未放量且非封板"
+
+    upper_shadow = bar_upper_shadow_ratio(bar)
+    close_pos = bar_close_position(bar)
+    if upper_shadow > float(bo_cfg.get("max_upper_shadow_ratio", 0.38)) and close_pos < float(bo_cfg.get("min_close_position", 0.55)):
+        return False, False, "突破日长上影回落"
+
+    return True, False, None
+
+
+def resumes_breakout_from_retest(
+    bar: pd.Series,
+    peak_high: float,
+    peak_close: float,
+    pivot: float,
+    code: str,
+    full_cfg: dict,
+) -> bool:
+    """From RETEST, require new wave intraday high, sealed limit-up, or volume-confirmed strong closing high."""
+    bo_cfg = full_cfg["breakout"]
+    b_high = safe_float(bar.get("high"), 0.0)
+    b_close = safe_float(bar.get("close"), 0.0)
+    b_open = safe_float(bar.get("open"), 0.0)
+    if b_close < pivot:
+        return False
+    if is_sealed_limit_up(bar, code, full_cfg):
+        return True
+    if b_high > peak_high:
+        return True
+    if b_close > peak_close and b_close > b_open:
+        b_vol = safe_float(bar.get("volume"), 0.0)
+        vma20 = safe_float(bar.get("vol_ma20"))
+        vma5 = safe_float(bar.get("vol_ma5"))
+        min_vr = float(bo_cfg.get("resume_min_volume_ratio", bo_cfg.get("min_volume_ratio", 1.0)))
+        vol_ok = (
+            (vma20 is not None and vma20 > 0 and b_vol >= vma20 * min_vr)
+            or (vma5 is not None and vma5 > 0 and b_vol >= vma5 * min_vr)
+            or (vma20 is None and vma5 is None)
+        )
+        close_pos = bar_close_position(bar)
+        upper_shadow = bar_upper_shadow_ratio(bar)
+        if (
+            vol_ok
+            and close_pos >= float(bo_cfg.get("min_close_position", 0.55))
+            and upper_shadow <= float(bo_cfg.get("max_upper_shadow_ratio", 0.38))
+        ):
+            return True
+    return False
+
+
+def make_fact(key: str, label: str, value: str, detail: str, tone: str = "neutral") -> dict:
+    return {
+        "key": key,
+        "label": label,
+        "value": value,
+        "detail": detail,
+        "tone": tone,
+    }
+
+
+def evaluate_accumulation(
+    row: dict,
+    df: pd.DataFrame | None,
+    cfg: dict | None = None,
+    *,
+    allow_post_breakout_reset: bool = False,
+    prior_failed_date: str | None = None,
+) -> tuple[dict | None, str | None]:
+    full_cfg = cfg or CONFIG
+    acc_cfg = full_cfg["accumulation"]
+    if not allow_post_breakout_reset and post_breakout_state(row) != "PRE_BREAKOUT":
+        return None, None
+    structure_score = safe_float(
+        row.get("structure_breakout_score")
+        if allow_post_breakout_reset and row.get("structure_breakout_score") not in (None, "")
+        else row.get("structure_score"),
+        0.0,
+    )
+    if structure_score < float(acc_cfg.get("min_structure_score", 60.0)):
+        return None, "结构分低于蓄力底线"
+
+    group = row.get("contraction_group") or []
+    min_rounds = int(acc_cfg.get("min_contractions", 2))
+    if len(group) < min_rounds:
+        return None, "收缩段不足两轮"
+
+    invalid_price, pivot = fixed_structure_anchors(row)
+    close = safe_float(row.get("close"))
+    if invalid_price is None or pivot is None or close is None or pivot <= invalid_price:
+        return None, "缺少有效双锚点"
+    if close < invalid_price:
+        return None, "收盘跌破结构失效位"
+
+    first_seg, last_seg = group[0], group[-1]
+    first_low = safe_float(first_seg.get("low_price") or first_seg.get("intraday_low") or first_seg.get("end_close"))
+    last_low = safe_float(row.get("last_contraction_low") or last_seg.get("low_price") or last_seg.get("intraday_low") or last_seg.get("end_close"))
+    first_close = safe_float(first_seg.get("end_close"), first_low)
+    last_close = safe_float(last_seg.get("end_close"), last_low)
+    if first_low is None or last_low is None:
+        return None, "缺少收缩低点"
+
+    if acc_cfg.get("require_rising_low", True):
+        if not (last_low > first_low or (last_close is not None and first_close is not None and last_close > first_close)):
+            return None, "收缩低点未抬升"
+
+    window_low = round_price(max(invalid_price, last_low))
+    window_high = round_price(pivot)
+    if window_low is None or window_high is None or window_high <= window_low:
+        return None, "蓄力窗口上下沿无效"
+    if close < window_low:
+        return None, "收盘跌破蓄力窗口下沿"
+    if close > window_high:
+        return None, "收盘已超过结构Pivot"
+
+    # Volume convergence gate
+    vol_dry = safe_float(row.get("volume_dry_up"))
+    if allow_post_breakout_reset and df is not None and not df.empty:
+        latest_bar = df.iloc[-1]
+        vma5 = safe_float(latest_bar.get("vol_ma5"))
+        vma20 = safe_float(latest_bar.get("vol_ma20"))
+        if vma5 is not None and vma20 is not None and vma20 > 0:
+            vol_dry = round_num(vma5 / vma20, 2)
+    max_dry = safe_float(acc_cfg.get("max_volume_dry_up"), 1.0)
+    if vol_dry is not None and max_dry is not None and vol_dry > max_dry:
+        return None, "蓄力量能未收敛"
+
+    # Volatility contraction gate
+    vol_stats = compute_volatility_stats(df, int(acc_cfg.get("volatility_lookback_days", 3)))
+    vcr = vol_stats["volatility_contraction_ratio"]
+    max_vcr = safe_float(acc_cfg.get("max_volatility_ratio"), 0.95)
+    if vcr is not None and max_vcr is not None and vcr > max_vcr:
+        return None, "蓄力波动未收窄"
+
+    # Guard against heavy-volume selloff
+    vol_ratio = safe_float(row.get("vol_ratio"))
+    if df is not None and len(df) >= 2:
+        latest = df.iloc[-1]
+        latest_ret = safe_float(latest.get("daily_return_pct"), 0.0)
+        latest_vr = vol_ratio
+        if latest_vr is None:
+            vma20 = safe_float(latest.get("vol_ma20"))
+            latest_vr = safe_float(latest.get("volume"), 0.0) / vma20 if vma20 and vma20 > 0 else None
+        latest_close = safe_float(latest.get("close"), 0.0)
+        latest_open = safe_float(latest.get("open"), 0.0)
+        body_drop_pct = ((latest_close / latest_open - 1.0) * 100.0) if latest_open > 0 else 0.0
+        drop_limit = float(acc_cfg.get("exclude_down_day_return_pct", -4.0))
+        if (
+            latest_close < latest_open
+            and (latest_ret <= drop_limit or body_drop_pct <= drop_limit)
+            and latest_vr is not None
+            and latest_vr >= float(acc_cfg.get("exclude_down_day_vol_ratio", 1.5))
+        ):
+            return None, "当日放量长阴下行"
+        if len(df) >= 3:
+            tail3 = df.tail(3)
+            if (tail3["daily_return_pct"] < 0).all():
+                vma20 = safe_float(latest.get("vol_ma20"))
+                if vma20 and vma20 > 0 and safe_float(tail3["volume"].mean(), 0.0) >= vma20 * float(acc_cfg.get("exclude_three_down_vol_ratio", 1.2)):
+                    return None, "连续三日放量收跌"
+
+    # Window duration: consecutive trading days inside [window_low, window_high]
+    window_days = 1
+    anchor_start_date = str(prior_failed_date or last_seg.get("end_date") or "")
+    if df is not None and not df.empty and anchor_start_date:
+        sub = df[df["date"] >= anchor_start_date]
+        if not sub.empty:
+            days = 0
+            for _, bar in sub.iloc[::-1].iterrows():
+                b_c = safe_float(bar["close"], 0.0)
+                if window_low <= b_c <= window_high:
+                    days += 1
+                else:
+                    break
+            window_days = max(1, days)
+
+    last_pb = abs(safe_float(last_seg.get("close_pullback_pct"), 0.0))
+    window_pos_pct = clamp((close - window_low) / (window_high - window_low) * 100.0, 0.0, 100.0)
+    dist_pivot_pct = (close / pivot - 1.0) * 100.0
+    dist_invalid_pct = (close / invalid_price - 1.0) * 100.0
+    vol_detail = (
+        f"近3日均幅 {fmt_pct(vol_stats['recent_range_pct'])} / ATR14 {fmt_pct(vol_stats['atr14_pct'])}"
+        if vcr is not None else "本地日线波动基准待补"
+    )
+
+    facts = [
+        make_fact(
+            "tightness", "收缩结构", f"{len(group)}段 · 末段 -{last_pb:.1f}%",
+            f"低点抬升 {fmt_price(first_low)} → {fmt_price(last_low)}",
+            "good" if last_pb <= 7.0 else "neutral",
+        ),
+        make_fact(
+            "volume", "量能收敛", fmt_ratio(vol_dry),
+            f"5/20量比 · 量能形态 {row.get('volume_pattern') or '—'}",
+            "good" if vol_dry is not None and vol_dry <= 0.80 else "neutral",
+        ),
+        make_fact(
+            "volatility", "波动收窄", fmt_ratio(vcr) if vcr is not None else "待补",
+            vol_detail,
+            "good" if vcr is not None and vcr <= 0.75 else "neutral",
+        ),
+        make_fact(
+            "position", "窗口位置", f"窗口 {window_pos_pct:.0f}%",
+            f"距窗口下沿 {fmt_pct((close / window_low - 1.0) * 100.0, 1, signed=True)} · 距Pivot {fmt_pct(dist_pivot_pct, 1, signed=True)}",
+            "neutral",
+        ),
+    ]
+
+    evidence = [
+        f"结构已形成 {len(group)} 段收缩，低点由 {fmt_price(first_low)} 抬升至 {fmt_price(last_low)}，末段收盘回撤 {last_pb:.2f}%。",
+        f"当前价 {fmt_price(close)} 位于蓄力窗口 {fmt_price_range(window_low, window_high)}（第 {window_days} 个交易日），距固定结构失效位 {fmt_price(invalid_price)} 空间 {fmt_pct(dist_invalid_pct, 1, signed=True)}。",
+        f"5/20量比 {fmt_ratio(vol_dry)}；近3日波动相对 ATR14 为 {fmt_ratio(vcr)}（{vol_detail}）。",
+    ]
+    if allow_post_breakout_reset:
+        evidence.insert(
+            0,
+            f"前序试探突破于 {prior_failed_date or '前期'} 收盘回破 Pivot 失效，但整轮结构未破位；现已回落 Pivot 下方并重新满足缩量收窄蓄力条件。",
+        )
+
+    rule_note = (
+        f"突破失败后回流蓄力窗口：整轮结构未破位，重新满足缩量（≤{max_dry:g}x）与波动收窄（≤{max_vcr:g}x），收盘守住 {fmt_price(window_low)} 且位于 Pivot {fmt_price(pivot)} 下方持续有效；固定结构失效线 {fmt_price(invalid_price)}。"
+        if allow_post_breakout_reset
+        else f"蓄力窗口：满足缩量（≤{max_dry:g}x）与波动收窄（≤{max_vcr:g}x），收盘守住 {fmt_price(window_low)} 且位于 Pivot {fmt_price(pivot)} 下方即持续有效；整轮结构失效线固定为 {fmt_price(invalid_price)}。"
+    )
+
+    extra_fields = {
+        "structure_score_display": round_num(structure_score, 2),
+    }
+    if allow_post_breakout_reset:
+        extra_fields["reset_from_failed_breakout"] = True
+        extra_fields["last_failed_breakout_date"] = prior_failed_date
+
+    record = build_signal_record(
+        row=row,
+        signal_type="ACCUMULATION",
+        structure_pivot=pivot,
+        structure_invalid_price=invalid_price,
+        has_window=True,
+        window_kind="ACCUMULATION_WINDOW",
+        window_low=window_low,
+        window_high=window_high,
+        window_days=window_days,
+        window_position_pct=round_num(window_pos_pct, 1),
+        signal_facts=facts,
+        signal_evidence=evidence,
+        window_rule_note=rule_note,
+        vol_stats=vol_stats,
+        extra=extra_fields,
+    )
+    return record, None
+
+
+def evaluate_breakout_or_retest(
+    row: dict,
+    df: pd.DataFrame | None,
+    trade_date_iso: str,
+    cfg: dict | None = None,
+) -> tuple[dict | None, str | None]:
+    full_cfg = cfg or CONFIG
+    bo_cfg = full_cfg["breakout"]
+    rt_cfg = full_cfg["retest"]
+
+    state = post_breakout_state(row)
+    if state in {"POST_BREAKOUT_FAILED", "POST_BREAKOUT_EXPIRED"}:
+        return None, "突破后结构已失效或到期"
+
+    invalid_price, pivot = fixed_structure_anchors(row)
+    close = safe_float(row.get("close"))
+    if invalid_price is None or pivot is None or close is None or pivot <= 0:
+        return None, "缺少有效突破锚点"
+    if close < invalid_price:
+        return None, "收盘跌破结构失效位"
+
+    bo_date = str(row.get("structure_breakout_date") or "").strip()
+    is_direct_limit_up_breakout = False
+
+    # Catch sealed limit-up breakouts that Model 2 left in PRE_BREAKOUT due to low volume
+    if state == "PRE_BREAKOUT":
+        if df is None or df.empty:
+            return None, None
+        latest = df.iloc[-1]
+        if (
+            close >= pivot * float(bo_cfg.get("min_close_above_pivot_ratio", 1.005))
+            and is_sealed_limit_up(latest, row.get("code", ""), full_cfg)
+        ):
+            bo_date = str(latest["date"])
+            is_direct_limit_up_breakout = True
+        else:
+            return None, None
+
+    eff_structure_score = safe_float(
+        row.get("structure_breakout_score")
+        if row.get("structure_breakout_score") not in (None, "")
+        else row.get("structure_score"),
+        0.0,
+    )
+    if eff_structure_score < float(bo_cfg.get("min_structure_score", 55.0)):
+        return None, "突破前结构分低于底线"
+
+    # Walk bars from breakout_date to trade_date_iso
+    if df is not None and not df.empty and bo_date:
+        matches = df.index[df["date"] == bo_date].tolist()
+        if not matches:
+            later = df.index[df["date"] >= bo_date].tolist()
+            bo_idx = later[0] if later else len(df) - 1
+        else:
+            bo_idx = matches[0]
+    else:
+        bo_idx = None
+
+    if bo_idx is None or df is None or df.empty:
+        bo_days = int(safe_float(row.get("breakout_days"), 0))
+        peak = max(close, pivot)
+        win_low, win_high = compute_retest_window_bounds(pivot, peak, peak, rt_cfg)
+        if bo_days == 0 or state == "POST_BREAKOUT_HOT":
+            sig_type = "BREAKOUT"
+            w_kind = "ROLLING_RETEST_REF"
+            has_win = False
+        else:
+            if close < win_low:
+                return None, "收盘跌破回踩窗口下沿"
+            sig_type = "RETEST"
+            w_kind = "RETEST_WINDOW"
+            has_win = True
+        return build_signal_record(
+            row=row,
+            signal_type=sig_type,
+            structure_pivot=pivot,
+            structure_invalid_price=invalid_price,
+            has_window=has_win,
+            window_kind=w_kind,
+            window_low=win_low,
+            window_high=win_high,
+            window_days=max(1, bo_days),
+            window_position_pct=round_num(clamp((close - win_low) / max(0.01, win_high - win_low) * 100.0, 0.0, 100.0), 1),
+            signal_facts=[],
+            signal_evidence=["本地日线历史缺失，仅基于策略库快照维持基础追踪。"],
+            window_rule_note=f"回踩参考窗口 {fmt_price_range(win_low, win_high)}，固定结构失效位 {fmt_price(invalid_price)}。",
+            vol_stats=compute_volatility_stats(None),
+            extra={
+                "breakout_date": bo_date or trade_date_iso,
+                "breakout_days": bo_days,
+                "breakout_wave_days": max(1, bo_days + 1) if sig_type == "BREAKOUT" else 1,
+                "breakout_peak": round_price(peak),
+                "breakout_peak_close": round_price(peak),
+                "breakout_gain_pct": round_num((peak / pivot - 1.0) * 100.0, 2),
+                "retention_pct": round_num((close - pivot) / (peak - pivot) * 100.0, 1) if peak > pivot else None,
+                "limit_up_exempt": False,
+                "structure_score_display": round_num(eff_structure_score, 2),
+            },
+        ), None
+
+    # Validate initial breakout bar quality (with limit-up exemption)
+    bo_bar = df.iloc[bo_idx]
+    bo_ok, bo_limit_up, bo_reject = is_valid_breakout_bar(
+        bo_bar,
+        pivot,
+        row.get("code", ""),
+        full_cfg,
+        force_limit_up=is_direct_limit_up_breakout,
+    )
+    if not bo_ok:
+        return None, bo_reject
+
+    bo_vol = safe_float(bo_bar.get("volume"), 0.0)
+    bo_vol_ma20 = safe_float(bo_bar.get("vol_ma20"))
+    bo_close = safe_float(bo_bar.get("close"), 0.0)
+
+    # Walk forward day-by-day with explicit 3-state machine:
+    # WAVE_ACTIVE -> RETEST -> BREAKOUT_FAILED_PENDING (recoverable if structure holds)
+    last_idx = len(df) - 1
+    wave_bo_idx = bo_idx
+    wave_start_idx = bo_idx
+    peak_high = safe_float(bo_bar.get("high"), bo_close)
+    peak_close = bo_close
+    peak_idx = bo_idx
+    phase = "WAVE_ACTIVE"
+    any_limit_up = bo_limit_up
+    prior_failed_attempts = 0
+    last_failed_date: str | None = None
+    allow_rebreakout = bool(bo_cfg.get("allow_rebreakout_after_failed_pivot", True))
+
+    for i in range(bo_idx + 1, last_idx + 1):
+        bar = df.iloc[i]
+        b_high = safe_float(bar.get("high"), 0.0)
+        b_close = safe_float(bar.get("close"), 0.0)
+        b_date = str(bar.get("date") or "")
+
+        if b_close < invalid_price:
+            return None, "收盘跌破结构失效位"
+
+        day_limit_up = is_sealed_limit_up(bar, row.get("code", ""), full_cfg)
+
+        if phase == "WAVE_ACTIVE":
+            if b_close < pivot:
+                phase = "BREAKOUT_FAILED_PENDING"
+                prior_failed_attempts += 1
+                last_failed_date = b_date
+            elif b_high > peak_high or b_close > peak_close or day_limit_up:
+                peak_high = max(peak_high, b_high)
+                peak_close = max(peak_close, b_close)
+                peak_idx = i
+                any_limit_up = any_limit_up or day_limit_up
+            else:
+                w_low, _ = compute_retest_window_bounds(pivot, peak_close, peak_high, rt_cfg)
+                if b_close < w_low:
+                    phase = "BREAKOUT_FAILED_PENDING"
+                    prior_failed_attempts += 1
+                    last_failed_date = b_date
+                else:
+                    phase = "RETEST"
+        elif phase == "RETEST":
+            w_low, _ = compute_retest_window_bounds(pivot, peak_close, peak_high, rt_cfg)
+            if b_close < w_low:
+                phase = "BREAKOUT_FAILED_PENDING"
+                prior_failed_attempts += 1
+                last_failed_date = b_date
+            elif resumes_breakout_from_retest(bar, peak_high, peak_close, pivot, row.get("code", ""), full_cfg):
+                phase = "WAVE_ACTIVE"
+                wave_start_idx = i
+                peak_high = max(peak_high, b_high)
+                peak_close = max(peak_close, b_close)
+                peak_idx = i
+                any_limit_up = any_limit_up or day_limit_up
+        else:  # BREAKOUT_FAILED_PENDING
+            if allow_rebreakout:
+                re_ok, re_limit_up, _ = is_valid_breakout_bar(bar, pivot, row.get("code", ""), full_cfg)
+                if re_ok:
+                    phase = "WAVE_ACTIVE"
+                    wave_bo_idx = i
+                    wave_start_idx = i
+                    bo_bar = bar
+                    bo_vol = safe_float(bar.get("volume"), 0.0)
+                    bo_vol_ma20 = safe_float(bar.get("vol_ma20"))
+                    bo_close = b_close
+                    peak_high = safe_float(bar.get("high"), b_close)
+                    peak_close = b_close
+                    peak_idx = i
+                    any_limit_up = re_limit_up
+
+    if phase == "BREAKOUT_FAILED_PENDING":
+        if bool(bo_cfg.get("allow_accumulation_after_failed_pivot", True)) and close <= pivot:
+            acc_record, acc_reason = evaluate_accumulation(
+                row,
+                df,
+                full_cfg,
+                allow_post_breakout_reset=True,
+                prior_failed_date=last_failed_date,
+            )
+            if acc_record is not None:
+                return acc_record, None
+            return None, f"突破失效后未满足回流蓄力：{acc_reason}" if acc_reason else "回踩收盘跌破窗口下沿"
+        return None, "回踩收盘跌破窗口下沿"
+
+    active_bo_date = str(df.iloc[wave_bo_idx].get("date") or bo_date)
+    window_low, window_high = compute_retest_window_bounds(pivot, peak_close, peak_high, rt_cfg)
+    breakout_days = last_idx - wave_bo_idx
+    days_after_peak = last_idx - peak_idx
+    breakout_gain_pct = (peak_close / pivot - 1.0) * 100.0
+    retention_pct = ((close - pivot) / (peak_close - pivot) * 100.0) if peak_close > pivot else 100.0
+    vol_stats = compute_volatility_stats(df, int(rt_cfg.get("volatility_lookback_days", 3)))
+
+    # Use ONLY the current breakout wave's bars (wave_start_idx..peak_idx) for wave volume!
+    wave_slice = df.iloc[wave_start_idx:peak_idx + 1]
+    wave_avg_vol = safe_float(wave_slice["volume"].mean(), bo_vol)
+    latest_bar = df.iloc[last_idx]
+
+    if phase == "WAVE_ACTIVE":
+        wave_days = last_idx - wave_start_idx + 1
+        latest_limit_up = is_sealed_limit_up(latest_bar, row.get("code", ""), full_cfg)
+        latest_close_pos = bar_close_position(latest_bar)
+        latest_upper = bar_upper_shadow_ratio(latest_bar)
+        vma20 = safe_float(latest_bar.get("vol_ma20")) or bo_vol_ma20
+        wave_vol_ratio = (wave_avg_vol / vma20) if vma20 and vma20 > 0 else safe_float(row.get("vol_ratio"))
+
+        if any_limit_up or latest_limit_up:
+            vol_val = "封板豁免"
+            vol_detail = f"一字/封板缩量豁免（波段均量 {fmt_ratio(wave_vol_ratio)} 20日均量）"
+            vol_tone = "good"
+        else:
+            vol_val = fmt_ratio(wave_vol_ratio)
+            vol_detail = "当前突破波段均量 ÷ 20日均量"
+            vol_tone = "good" if wave_vol_ratio is not None and wave_vol_ratio >= 1.3 else "neutral"
+
+        facts = [
+            make_fact(
+                "momentum", "突破推进", fmt_pct(breakout_gain_pct, 1, signed=True),
+                f"连续第 {wave_days} 日 · 最高收盘 {fmt_price(peak_close)} / 盘中高点 {fmt_price(peak_high)}",
+                "good" if breakout_gain_pct >= 3.0 else "neutral",
+            ),
+            make_fact("volume", "量能配合", vol_val, vol_detail, vol_tone),
+            make_fact(
+                "retention", "收盘留存", f"{latest_close_pos * 100:.0f}%",
+                f"当日收盘在日内振幅位置 · 上影占比 {latest_upper * 100:.0f}%",
+                "good" if latest_close_pos >= 0.75 and latest_upper <= 0.25 else "neutral",
+            ),
+            make_fact(
+                "structure", "结构底色", f"{eff_structure_score:.0f} 分",
+                f"突破前VCP结构分 · 固定失效位 {fmt_price(invalid_price)}",
+                "good" if eff_structure_score >= 70 else "neutral",
+            ),
+        ]
+        evidence = [
+            f"自 {active_bo_date} 突破 Pivot {fmt_price(pivot)}，当前处于突破推进第 {wave_days} 日，波段最高收盘 {fmt_price(peak_close)}（{fmt_pct(breakout_gain_pct, 1, signed=True)}）。",
+            f"{vol_detail}；当日收盘留存 {latest_close_pos * 100:.0f}%，上影占比 {latest_upper * 100:.0f}%。",
+            f"实时滚动回踩参考窗口：{fmt_price_range(window_low, window_high)}（按最大回吐 60% 并以 Pivot 为硬底线随新高动态上移）。",
+        ]
+        if prior_failed_attempts > 0:
+            evidence.insert(
+                0,
+                f"前序试探突破曾于 {last_failed_date or '前期'} 收盘回破 Pivot 失效，本轮于 {active_bo_date} 放量重启新一轮突破（波段起点与峰值已重置）。",
+            )
+        win_pos = clamp((close - window_low) / max(0.01, window_high - window_low) * 100.0, 0.0, 100.0)
+        return build_signal_record(
+            row=row,
+            signal_type="BREAKOUT",
+            structure_pivot=pivot,
+            structure_invalid_price=invalid_price,
+            has_window=False,
+            window_kind="ROLLING_RETEST_REF",
+            window_low=window_low,
+            window_high=window_high,
+            window_days=wave_days,
+            window_position_pct=round_num(win_pos, 1),
+            signal_facts=facts,
+            signal_evidence=evidence,
+            window_rule_note=f"突破进行中无固定窗口期；当前按最高收盘 {fmt_price(peak_close)} 滚动映射回踩参考窗口 {fmt_price_range(window_low, window_high)}，若次日不再创新高则切入回踩窗口跟踪。",
+            vol_stats=vol_stats,
+            extra={
+                "breakout_date": active_bo_date,
+                "breakout_days": breakout_days,
+                "breakout_wave_days": wave_days,
+                "breakout_peak": round_price(peak_high),
+                "breakout_peak_close": round_price(peak_close),
+                "breakout_gain_pct": round_num(breakout_gain_pct, 2),
+                "retention_pct": round_num(retention_pct, 1),
+                "wave_volume_ratio": round_num(wave_vol_ratio, 2),
+                "limit_up_exempt": bool(any_limit_up or latest_limit_up),
+                "prior_failed_breakouts": prior_failed_attempts,
+                "last_failed_breakout_date": last_failed_date,
+                "structure_score_display": round_num(eff_structure_score, 2),
+            },
+        ), None
+
+    # ── RETEST (post-breakout pullback window) ──
+    if days_after_peak > int(rt_cfg.get("max_days_after_peak", 15)):
+        return None, "回踩窗口超过高点后最长观察期"
+    if breakout_days > int(rt_cfg.get("max_days_after_breakout", 20)):
+        return None, "回踩窗口超过突破后最长观察期"
+
+    retest_slice = df.iloc[peak_idx + 1:last_idx + 1]
+    retest_volumes = [safe_float(v, 0.0) for v in retest_slice["volume"].tolist()]
+    if failed_retest_selling(df, bo_vol, retest_volumes, row.get("code", ""), rt_cfg.get("failed_retest_selling", {})):
+        return None, "回踩日放量暴跌阴线破坏承接"
+
+    retest_avg_vol = sum(retest_volumes) / len(retest_volumes) if retest_volumes else 0.0
+    retest_vol_ratio = (retest_avg_vol / wave_avg_vol) if wave_avg_vol and wave_avg_vol > 0 else None
+
+    # Retest volume contraction gate
+    max_rt_vr = safe_float(rt_cfg.get("max_retest_volume_ratio"), 1.0)
+    if retest_vol_ratio is not None and max_rt_vr is not None and retest_vol_ratio > max_rt_vr:
+        return None, "回踩均量高于突破波段均量"
+
+    vcr = vol_stats["volatility_contraction_ratio"]
+    vol_detail = (
+        f"近3日均幅 {fmt_pct(vol_stats['recent_range_pct'])} / ATR14 {fmt_pct(vol_stats['atr14_pct'])}"
+        if vcr is not None else "本地日线波动基准待补"
+    )
+
+    prev_bar = df.iloc[last_idx - 1] if last_idx >= 1 else latest_bar
+    low_held = safe_float(latest_bar["low"], 0.0) >= safe_float(prev_bar["low"], 0.0) * 0.998
+    close_held = safe_float(latest_bar["close"], 0.0) >= safe_float(prev_bar["close"], 0.0) * 0.998
+    close_pos = bar_close_position(latest_bar)
+    stab_tags = []
+    if low_held:
+        stab_tags.append("低点止降")
+    if close_held:
+        stab_tags.append("收盘企稳")
+    stab_label = " · ".join(stab_tags) if stab_tags else "仍在回落消化"
+
+    facts = [
+        make_fact(
+            "retention", "突破成果保留", fmt_pct(retention_pct, 0),
+            f"按最高收盘 {fmt_price(peak_close)} 计（Pivot {fmt_price(pivot)}）",
+            "good" if retention_pct >= 50.0 else "neutral",
+        ),
+        make_fact(
+            "volume", "回踩量能", fmt_pct(retest_vol_ratio * 100 if retest_vol_ratio is not None else None, 0),
+            "回踩期均量 ÷ 突破波段均量",
+            "good" if retest_vol_ratio is not None and retest_vol_ratio <= 0.70 else "neutral",
+        ),
+        make_fact(
+            "volatility", "回踩波动", fmt_ratio(vcr) if vcr is not None else "待补",
+            vol_detail,
+            "good" if vcr is not None and vcr <= 0.85 else "neutral",
+        ),
+        make_fact(
+            "stabilization", "企稳迹象", stab_label,
+            f"当日收盘位于日内振幅 {close_pos * 100:.0f}%",
+            "good" if low_held and close_held else "neutral",
+        ),
+    ]
+    evidence = [
+        f"本轮突破自 {active_bo_date} 启动（Pivot {fmt_price(pivot)} → 最高收盘 {fmt_price(peak_close)}，推进 {fmt_pct(breakout_gain_pct, 1, signed=True)}），当前为回踩窗口第 {days_after_peak} 个交易日。",
+        f"当前价 {fmt_price(close)} 守在回踩窗口 {fmt_price_range(window_low, window_high)} 内，收盘成果保留 {fmt_pct(retention_pct, 0)}。",
+        f"回踩均量为突破波段 {fmt_pct(retest_vol_ratio * 100 if retest_vol_ratio is not None else None, 0)}；近3日波动相对 ATR14 为 {fmt_ratio(vcr)}；{stab_label}。",
+    ]
+    if prior_failed_attempts > 0:
+        evidence.insert(
+            0,
+            f"前序试探突破曾于 {last_failed_date or '前期'} 回破 Pivot 失效，本轮于 {active_bo_date} 放量重启突破后进入当前回踩窗口。",
+        )
+    win_pos = clamp((close - window_low) / max(0.01, window_high - window_low) * 100.0, 0.0, 100.0)
+    return build_signal_record(
+        row=row,
+        signal_type="RETEST",
+        structure_pivot=pivot,
+        structure_invalid_price=invalid_price,
+        has_window=True,
+        window_kind="RETEST_WINDOW",
+        window_low=window_low,
+        window_high=window_high,
+        window_days=days_after_peak,
+        window_position_pct=round_num(win_pos, 1),
+        signal_facts=facts,
+        signal_evidence=evidence,
+        window_rule_note=f"回踩承接窗口：按最高收盘 {fmt_price(peak_close)} 最多回吐 60% 且以 Pivot {fmt_price(pivot)} 为硬底线，定为 {fmt_price_range(window_low, window_high)}，要求回踩缩量（≤突破波段均量）；收盘跌穿 {fmt_price(window_low)} 或超 15 日即视为本轮突破失效。",
+        vol_stats=vol_stats,
+        extra={
+            "breakout_date": active_bo_date,
+            "breakout_days": breakout_days,
+            "breakout_wave_days": peak_idx - wave_start_idx + 1,
+            "breakout_peak": round_price(peak_high),
+            "breakout_peak_close": round_price(peak_close),
+            "breakout_gain_pct": round_num(breakout_gain_pct, 2),
+            "retention_pct": round_num(retention_pct, 1),
+            "retest_volume_ratio": round_num(retest_vol_ratio, 2),
+            "limit_up_exempt": bool(any_limit_up),
+            "prior_failed_breakouts": prior_failed_attempts,
+            "last_failed_breakout_date": last_failed_date,
+            "structure_score_display": round_num(eff_structure_score, 2),
+        },
+    ), None
+
+
+def build_signal_record(
+    *,
+    row: dict,
+    signal_type: str,
+    structure_pivot: float,
+    structure_invalid_price: float,
+    has_window: bool,
+    window_kind: str,
+    window_low: float | None,
+    window_high: float | None,
+    window_days: int,
+    window_position_pct: float | None,
+    signal_facts: list[dict],
+    signal_evidence: list[str],
+    window_rule_note: str,
+    vol_stats: dict,
+    extra: dict | None = None,
+) -> dict:
+    extra = extra or {}
+    close = round_price(row.get("close"))
+    dist_pivot = round_num((close / structure_pivot - 1.0) * 100.0, 2) if close and structure_pivot else None
+    dist_invalid = round_num((close / structure_invalid_price - 1.0) * 100.0, 2) if close and structure_invalid_price else None
+    structure_score_val = extra.get("structure_score_display")
+    if structure_score_val is None:
+        structure_score_val = round_num(row.get("structure_score"), 2)
+
+    return {
+        "code": normalize_code(row.get("code")),
+        "name": str(row.get("name") or ""),
+        "schema_version": SCHEMA_VERSION,
+        "strategy_version": STRATEGY_VERSION,
         "structure_anchor": structure_anchor(row),
-        "setup_family": setup_family,
-        "plan_action": plan_action,
-        "plan_type": f"{plan_action}_SETUP_PLAN",
-        "setup_type": setup_type,
-        "setup_signal": setup_signal,
-        "target_quality": quality,
-        "plan_priority": priority_for_quality(quality),
-        "model2_stage": row.get("structure_stage", ""),
-        "model2_setup_signal": row.get("setup_signal", ""),
+        "signal_type": signal_type,
+        "signal_label": SIGNAL_LABELS.get(signal_type, signal_type),
+        "model2_stage": str(row.get("structure_stage") or ""),
         "post_breakout_state": post_breakout_state(row),
-        "model2_action_hint": row.get("action_hint", ""),
-        "suggested_position": row.get("suggested_position", ""),
-        "structure_score": safe_float(row.get("structure_score"), 0.0),
-        "structure_risk_score": safe_float(row.get("structure_risk_score"), 0.0),
+        "structure_score": structure_score_val,
+        "structure_risk_score": round_num(row.get("structure_risk_score"), 1),
         "structure_risk_flags": risk_flags(row),
-        "close": round_price(row.get("close")),
+        "contraction_count": len(row.get("contraction_group") or []) or int(safe_float(row.get("contraction_count"), 0)),
+        "close": close,
+        "MA20": round_price(row.get("MA20")),
+        "MA60": round_price(row.get("MA60")),
+        "structure_pivot": round_price(structure_pivot),
+        "structure_invalid_price": round_price(structure_invalid_price),
+        "last_contraction_low": round_price(row.get("last_contraction_low")),
+        "distance_pivot_pct": dist_pivot,
+        "distance_invalid_pct": dist_invalid,
+        "distance_ma20": round_num(row.get("distance_ma20"), 2),
+        "has_window": bool(has_window),
+        "window_kind": window_kind,
+        "window_label": WINDOW_KIND_LABELS.get(window_kind, window_kind),
+        "window_low": round_price(window_low),
+        "window_high": round_price(window_high),
+        "window_days": int(window_days),
+        "window_position_pct": window_position_pct,
+        "breakout_date": extra.get("breakout_date"),
+        "breakout_days": extra.get("breakout_days"),
+        "breakout_wave_days": extra.get("breakout_wave_days"),
+        "breakout_peak": extra.get("breakout_peak"),
+        "breakout_peak_close": extra.get("breakout_peak_close"),
+        "breakout_gain_pct": extra.get("breakout_gain_pct"),
+        "retention_pct": extra.get("retention_pct"),
+        "wave_volume_ratio": extra.get("wave_volume_ratio"),
+        "retest_volume_ratio": extra.get("retest_volume_ratio"),
+        "limit_up_exempt": bool(extra.get("limit_up_exempt", False)),
+        "prior_failed_breakouts": int(extra.get("prior_failed_breakouts", 0) or 0),
+        "reset_from_failed_breakout": bool(extra.get("reset_from_failed_breakout", False)),
+        "last_failed_breakout_date": extra.get("last_failed_breakout_date"),
         "volume": round_volume(row.get("volume")),
         "vol_ma5": round_volume(row.get("vol_ma5")),
         "vol_ma20": round_volume(row.get("vol_ma20")),
-        "trigger_price_low": None,
-        "trigger_price_high": None,
-        "ideal_price_low": None,
-        "ideal_price_high": None,
-        "volume_min": None,
-        "volume_max": None,
-        "ideal_volume_min": None,
-        "ideal_volume_max": None,
-        "invalid_price": None,
-        "formula_ref": {},
-        "plan_reason": "",
-        "risk_note": "",
-        "strategy_version": STRATEGY_VERSION,
+        "vol_ratio": round_num(row.get("vol_ratio"), 2),
+        "volume_dry_up": round_num(row.get("volume_dry_up"), 2),
+        "volume_pattern": str(row.get("volume_pattern") or ""),
+        "atr14_pct": vol_stats.get("atr14_pct"),
+        "recent_range_pct": vol_stats.get("recent_range_pct"),
+        "today_range_pct": vol_stats.get("today_range_pct"),
+        "volatility_contraction_ratio": vol_stats.get("volatility_contraction_ratio"),
+        "today_range_vs_atr": vol_stats.get("today_range_vs_atr"),
+        "signal_facts": signal_facts,
+        "signal_evidence": signal_evidence,
+        "window_rule_note": window_rule_note,
+        # Storage & read-only downstream compatibility keys (strategy_data_store.save_signal_plan)
+        "setup_family": signal_type,
+        "plan_action": "ACTIVE" if signal_type == "BREAKOUT" else "WINDOW",
+        "setup_signal": signal_type,
+        "target_quality": None,
+        "invalid_price": round_price(structure_invalid_price),
     }
 
 
-def build_breakout_plan(row, follow=False):
-    cfg = CONFIG["breakout_follow"] if follow else CONFIG["breakout_buy"]
-    inputs = setup_plan_inputs(row, "breakout")
-    pivot = safe_float(row.get("structure_pivot") or row.get("pivot_price"))
-    vol_ma5 = safe_float(row.get("vol_ma5"))
-    vol_ma20 = safe_float(row.get("vol_ma20"))
-    volume_thresholds = []
-    if vol_ma20 and vol_ma20 > 0:
-        volume_thresholds.append(vol_ma20 * cfg["volume_ma20_ratio"])
-    if vol_ma5 and vol_ma5 > 0:
-        volume_thresholds.append(vol_ma5 * cfg["volume_ma5_ratio"])
-    volume_min = min_not_none(*volume_thresholds)
-    quality = target_quality(row)
-    plan = base_plan(
-        row,
-        "BREAKOUT",
-        "FOLLOW" if follow else "NEW",
-        "BREAKOUT_FOLLOW" if follow else "BREAKOUT_BUY",
-        quality,
-    )
-    plan.update({
-        "trigger_price_low": round_price(
-            inputs.get("trigger_price")
-            or pivot * cfg.get("trigger_low_ratio", cfg.get("close_buffer_ratio", 1.01))
-        ),
-        "trigger_price_high": round_price(
-            inputs.get("max_price")
-            or pivot * cfg.get("trigger_high_ratio", cfg.get("max_close_extension_ratio", 1.08))
-        ),
-        "ideal_price_low": round_price(inputs.get("ideal_price_low") or pivot * cfg["ideal_low_ratio"]),
-        "ideal_price_high": round_price(inputs.get("ideal_price_high") or pivot * cfg["ideal_high_ratio"]),
-        "volume_min": round_volume(inputs.get("volume_min") or volume_min),
-        "ideal_volume_min": round_volume(inputs.get("ideal_volume_min") or vol_ma20 * cfg["ideal_volume_min_ratio"]),
-        "invalid_price": round_price(inputs.get("invalid_price") or max_not_none(row.get("invalid_price"), pivot * cfg["invalid_pivot_ratio"])),
-        "formula_ref": {
-            "source": "model2.setup_plan_inputs.breakout" if inputs else "signal_plan_fallback",
-            "model2_plan_inputs": inputs,
-            "pivot": round_price(pivot),
-            "vol_ma5": round_volume(vol_ma5),
-            "vol_ma20": round_volume(vol_ma20),
-            "volume_min_uses_model2_or_rule": "min(vol_ma20 * volume_ma20_ratio, vol_ma5 * volume_ma5_ratio)",
-            "config": cfg,
-        },
-        "plan_reason": "突破延续参与区间" if follow else "成熟 VCP 枢轴突破计划",
-        "risk_note": "超过触发上沿则不属于本类买点计划",
-    })
-    return plan
+def build_signal_plan(
+    quant_payload: dict,
+    date_yy: str,
+    *,
+    bars_by_code: dict[str, pd.DataFrame] | None = None,
+    market_db_path: Path | None = None,
+    progress_file: str | None = None,
+    config: dict | None = None,
+) -> dict:
+    """Build the Signal Window Tracker document from a same-day Quant snapshot."""
+    cfg = config or CONFIG
+    pt = ProgressTracker(progress_file) if progress_file else None
+    results = quant_payload.get("results", []) or []
+    run_date = str((quant_payload.get("meta") or {}).get("run_date") or iso_from_yy(date_yy))
+    if pt:
+        pt.step_start("signal_plan", total=len(results), current_stage="信号与窗口追踪")
 
-
-def build_pullback_plan(row, follow=False):
-    cfg = CONFIG["pullback_follow"] if follow else CONFIG["pullback_buy"]
-    inputs = setup_plan_inputs(row, "pullback")
-    anchor_name, anchor = choose_support_anchor(row, CONFIG["pullback_buy"])
-    if inputs.get("anchor"):
-        anchor_name = inputs.get("anchor")
-    if safe_float(inputs.get("support_price")) is not None:
-        anchor = safe_float(inputs.get("support_price"))
-    vol_ma20 = safe_float(row.get("vol_ma20"))
-    quality = post_breakout_early_target_quality(row) or target_quality(row)
-    trigger_low = anchor * cfg["trigger_low_ratio"]
-    if anchor_name == "MA20":
-        trigger_low = safe_float(inputs.get("ma20_price_low"), trigger_low)
-        trigger_high = safe_float(inputs.get("ma20_price_high"), anchor * cfg["trigger_high_ratio"])
-    elif anchor_name == "MA60":
-        trigger_low = safe_float(inputs.get("ma60_price_low"), trigger_low)
-        trigger_high = safe_float(inputs.get("ma60_price_high"), anchor * cfg["trigger_high_ratio"])
-    elif anchor_name == "last_contraction_low":
-        trigger_low = safe_float(inputs.get("last_low_price_low"), trigger_low)
-        trigger_high = safe_float(inputs.get("last_low_price_high"), anchor * cfg["trigger_high_ratio"])
-    else:
-        trigger_high = anchor * cfg["trigger_high_ratio"]
-    invalid_candidates = [
-        safe_float(row.get("last_contraction_low")) * cfg["invalid_low_ratio"]
-        if safe_float(row.get("last_contraction_low")) is not None else None,
-        anchor * cfg["invalid_anchor_ratio"],
-        inputs.get("invalid_price"),
-        row.get("invalid_price"),
-    ]
-    invalid = max_not_none(
-        *[
-            value for value in invalid_candidates
-            if safe_float(value) is not None and safe_float(value) < trigger_low
-        ]
-    )
-    plan = base_plan(
-        row,
-        "PULLBACK",
-        "FOLLOW" if follow else "NEW",
-        "PULLBACK_FOLLOW" if follow else "PULLBACK_BUY",
-        quality,
-    )
-    plan.update({
-        "trigger_price_low": round_price(trigger_low),
-        "trigger_price_high": round_price(trigger_high),
-        "ideal_price_low": round_price(inputs.get("last_low_ideal_price_low") or anchor * cfg["ideal_low_ratio"]),
-        "ideal_price_high": round_price(inputs.get("last_low_ideal_price_high") or anchor * cfg["ideal_high_ratio"]),
-        "volume_max": round_volume(inputs.get("volume_floor_threshold") or vol_ma20 * cfg["volume_max_ratio"]),
-        "ideal_volume_max": round_volume(inputs.get("ideal_volume_max") or vol_ma20 * cfg["ideal_volume_max_ratio"]),
-        "invalid_price": round_price(invalid),
-        "formula_ref": {
-            "source": "model2.setup_plan_inputs.pullback" if inputs else "signal_plan_fallback",
-            "model2_plan_inputs": inputs,
-            "support_anchor": anchor_name,
-            "support_anchor_price": round_price(anchor),
-            "vol_ma20": round_volume(vol_ma20),
-            "last_contraction_low": round_price(row.get("last_contraction_low")),
-            "config": cfg,
-        },
-        "plan_reason": (
-            "回踩买点延续有效区" if follow
-            else "强势突破后新VCP缩量回踩计划" if post_breakout_early_plan_allowed(row)
-            else "成熟 VCP 结构内缩量回踩计划"
-        ),
-        "risk_note": "跌破失效价则不按当前回踩计划处理",
-    })
-    return plan
-
-
-def build_retest_plan(row, follow=False):
-    cfg = CONFIG["retest_follow"] if follow else CONFIG["retest_buy"]
-    inputs = setup_plan_inputs(row, "retest")
-    pivot = safe_float(row.get("structure_pivot") or row.get("breakout_level") or row.get("pivot_price"))
-    if safe_float(inputs.get("recent_breakout_level")) is not None:
-        pivot = safe_float(inputs.get("recent_breakout_level"))
-    current_volume = safe_float(row.get("volume"))
-    timing = next_retest_timing(inputs) if follow else None
-    if timing and timing["timing"] == "OUTSIDE":
-        return None
-    quality = cap_quality(target_quality(row), timing.get("quality_cap")) if timing else target_quality(row)
-    plan = base_plan(
-        row,
-        "RETEST",
-        "FOLLOW" if follow else "NEW",
-        "RETEST_FOLLOW" if follow else "RETEST_BUY",
-        quality,
-    )
-    if follow:
-        volume_max_ratio = cfg["volume_max_ratio"]
-        ideal_volume_max_ratio = cfg["ideal_volume_max_ratio"]
-    else:
-        volume_max_ratio = cfg["pullback_volume_max_ratio"]
-        ideal_volume_max_ratio = cfg["ideal_pullback_volume_max_ratio"]
-    plan.update({
-        "trigger_price_low": round_price(pivot * cfg["trigger_low_ratio"]),
-        "trigger_price_high": round_price(pivot * cfg["trigger_high_ratio"]),
-        "ideal_price_low": round_price(pivot * cfg["ideal_low_ratio"]),
-        "ideal_price_high": round_price(pivot * cfg["ideal_high_ratio"]),
-        "volume_max": round_volume(inputs.get("volume_threshold") or current_volume * volume_max_ratio),
-        "ideal_volume_max": round_volume(inputs.get("ideal_volume_max") or current_volume * ideal_volume_max_ratio),
-        "invalid_price": round_price(inputs.get("invalid_price") or max_not_none(row.get("invalid_price"), pivot * cfg["invalid_pivot_ratio"])),
-        "formula_ref": {
-            "source": "signal_plan.retest_execution_with_model2_facts" if inputs else "signal_plan_fallback",
-            "model2_plan_inputs": inputs,
-            "pivot": round_price(pivot),
-            "reference_volume": round_volume(current_volume),
-            "config": cfg,
-        },
-        "plan_reason": "回踩确认买点延续有效区" if follow else "突破后回踩确认计划",
-        "risk_note": "重新跌回失效价以下则回踩确认失败",
-    })
-    if timing:
-        plan.update({
-            "setup_timing": timing["timing"],
-            "days_after_breakout": timing["days_after_breakout"],
-            "timing_quality_cap": timing["quality_cap"],
-        })
-        plan["formula_ref"]["next_retest_timing"] = timing
-    return plan
-
-
-def valid_candidate(row):
-    rules = CONFIG["candidate_rules"]
-    if not normalize_bool(row.get("model2_include")):
-        return False, "model2_include=false"
-    if row.get("structure_type") != "VCP":
-        return False, "structure_type 不是 VCP"
-    if not normalize_bool(row.get("structure_valid")):
-        return False, "structure_valid=false"
-    if risk_blocked(row):
-        return False, "风险阻断"
-
-    allowed_families, lifecycle_reason = lifecycle_plan_permission(row)
-    if not allowed_families:
-        return False, lifecycle_reason
-
-    stage = row.get("structure_stage")
-    signal = row.get("setup_signal")
-    is_new_stage = new_plan_stage_allowed(row)
-    is_follow_signal = signal in rules["allowed_follow_signals"]
-    if not is_new_stage and not is_follow_signal:
-        if stage == "VCP_FORMING":
-            return False, "VCP_FORMING 未达到近成熟 NEW Plan 门槛"
-        return False, "不是成熟结构，也不是当日买点触发"
-
-    score = safe_float(row.get("structure_score"), 0.0)
-    if score < rules["min_structure_score"] and not post_breakout_early_plan_allowed(row):
-        return False, "结构分低于 Signal Plan 门槛"
-
-    missing = required_fields_missing(row, ["close", "volume", "vol_ma20"])
-    if missing:
-        return False, f"缺少量能/价格字段: {','.join(missing)}"
-    if is_new_stage or signal in {"BREAKOUT_BUY", "RETEST_BUY"}:
-        missing = required_fields_missing(row, ["structure_pivot"])
-        if missing:
-            return False, "缺少 structure_pivot"
-    if signal == "PULLBACK_BUY" or is_new_stage:
-        anchor_name, _ = choose_support_anchor(row, CONFIG["pullback_buy"])
-        if not anchor_name:
-            return False, "缺少回踩支撑锚点"
-    return True, ""
-
-
-def plans_for_row(row):
-    stage = row.get("structure_stage")
-    signal = row.get("setup_signal")
-    close = safe_float(row.get("close"))
-    pivot = safe_float(row.get("structure_pivot") or row.get("pivot_price"))
-    plans = []
-    allowed_families, _ = lifecycle_plan_permission(row)
-
-    # A lifecycle retest state is only an observation window, not a tradable
-    # setup.  Requiring Model 2's confirmed RETEST_BUY prevents volatile
-    # post-limit-up pullbacks from being promoted to a next-session plan.
-    # PULLBACK/BREAKOUT remain permanently unavailable after the breakout.
-    if allowed_families == {"RETEST"}:
-        if signal == "RETEST_BUY":
-            plan = build_retest_plan(row, follow=True)
-            if plan:
-                plans.append(plan)
-        return plans
-
-    if signal == "PULLBACK_BUY" and "PULLBACK" in allowed_families:
-        plans.append(build_pullback_plan(row, follow=True))
-        if (
-            new_plan_stage_allowed(row)
-            and pivot and close
-            and close < pivot * CONFIG["breakout_buy"]["close_buffer_ratio"]
-        ):
-            if "BREAKOUT" in allowed_families:
-                plans.append(build_breakout_plan(row, follow=False))
-        return plans
-
-    if signal == "BREAKOUT_BUY" and "BREAKOUT" in allowed_families:
-        plans.append(build_breakout_plan(row, follow=True))
-        return plans
-
-    if new_plan_stage_allowed(row) and allowed_families == {"PULLBACK", "BREAKOUT"}:
-        if pivot and close and close > pivot * CONFIG["breakout_buy"]["overextended_ratio"]:
-            return plans
-        plans.append(build_pullback_plan(row, follow=False))
-        if post_breakout_early_plan_allowed(row):
-            return plans
-        plans.append(build_breakout_plan(row, follow=False))
-        return plans
-
-    return plans
-
-
-def valid_plan_exclusion(row):
-    stage = row.get("structure_stage")
-    signal = row.get("setup_signal")
-    close = safe_float(row.get("close"))
-    pivot = safe_float(row.get("structure_pivot") or row.get("pivot_price"))
-    if post_breakout_state(row) == "POST_BREAKOUT_RETEST" and signal != "RETEST_BUY":
-        return "突破后回踩尚未获模型二确认，不生成 RETEST 计划"
-    if (
-        stage in CONFIG["candidate_rules"]["allowed_new_stages"]
-        and signal not in CONFIG["candidate_rules"]["allowed_follow_signals"]
-        and pivot and close
-        and close > pivot * CONFIG["breakout_buy"]["overextended_ratio"]
-    ):
-        return "价格超过突破计划上沿，Signal Plan 不追高"
-    return ""
-
-
-def sort_key(plan):
-    quality_rank = {"A": 0, "B": 1, "C": 2}
-    family_rank = {"PULLBACK": 0, "BREAKOUT": 1, "RETEST": 2}
-    action_rank = {"NEW": 0, "FOLLOW": 1}
-    return (
-        family_rank.get(plan.get("setup_family"), 9),
-        quality_rank.get(plan.get("target_quality"), 9),
-        action_rank.get(plan.get("plan_action"), 9),
-        -safe_float(plan.get("structure_score"), 0.0),
-        plan.get("code", ""),
-    )
-
-
-def build_signal_plan(payload, date_yy, progress_file=None):
-    meta = payload.get("meta", {})
-    run_date = meta.get("run_date") or datetime.strptime(date_yy, "%y%m%d").strftime("%Y-%m-%d")
-    results = payload.get("results", [])
-    total_results = len(results)
-    plans = []
+    eligible_rows = []
     excluded = []
-    data_issues = []
-
-    for idx, row in enumerate(results):
-        ok, reason = valid_candidate(row)
-        if not ok:
-            item = {
-                "code": str(row.get("code", "")),
-                "name": row.get("name", ""),
-                "structure_stage": row.get("structure_stage", ""),
-                "setup_signal": row.get("setup_signal", ""),
-                "reason": reason,
-            }
-            if reason.startswith("缺少"):
-                data_issues.append(item)
-            else:
-                excluded.append(item)
+    for row in results:
+        if not normalize_bool(row.get("model2_include")):
             continue
-        row_plans = plans_for_row(row)
-        if not row_plans:
-            reason = valid_plan_exclusion(row)
-            if reason:
-                excluded.append({
-                    "code": str(row.get("code", "")),
-                    "name": row.get("name", ""),
-                    "structure_stage": row.get("structure_stage", ""),
-                    "setup_signal": row.get("setup_signal", ""),
-                    "reason": reason,
-                    "close": round_price(row.get("close")),
-                    "structure_pivot": round_price(row.get("structure_pivot") or row.get("pivot_price")),
-                })
-        plans.extend(row_plans)
+        if row.get("structure_type") != "VCP" or not normalize_bool(row.get("structure_valid")):
+            continue
+        if risk_blocked(row, cfg):
+            excluded.append({"code": normalize_code(row.get("code")), "name": row.get("name", ""), "reason": "风险阻断"})
+            continue
+        eligible_rows.append(row)
 
-        # Progress: every 10 stocks or at boundaries
-        if progress_file and (idx % 10 == 0 or idx == total_results - 1):
-            try:
-                pt = ProgressTracker(progress_file)
-                pt.step_update("signal_plan", current_stage="筛选候选+生成计划",
-                               total=total_results, completed=idx + 1,
-                               current_code=str(row.get("code", "")))
-            except Exception:
-                pass
+    if bars_by_code is None:
+        raw_bars = load_adjusted_bars_for_codes(
+            [row.get("code", "") for row in eligible_rows],
+            run_date,
+            market_db_path=market_db_path,
+        )
+    else:
+        raw_bars = {normalize_code(k): v for k, v in bars_by_code.items()}
 
-    plans.sort(key=sort_key)
-    families = ["PULLBACK", "BREAKOUT", "RETEST"]
-    by_family = {family: [p for p in plans if p.get("setup_family") == family] for family in families}
+    prepared_bars = {code: prepare_bars(frame) for code, frame in raw_bars.items()}
 
-    def family_stats(rows):
-        codes = {r.get("code") for r in rows if r.get("code")}
-        return {
-            "plan_total": len(rows),
-            "stock_total": len(codes),
-            "A": sum(1 for r in rows if r.get("target_quality") == "A"),
-            "B": sum(1 for r in rows if r.get("target_quality") == "B"),
-            "C": sum(1 for r in rows if r.get("target_quality") == "C"),
-            "NEW": sum(1 for r in rows if r.get("plan_action") == "NEW"),
-            "FOLLOW": sum(1 for r in rows if r.get("plan_action") == "FOLLOW"),
-        }
+    signals: list[dict] = []
+    for idx, row in enumerate(eligible_rows, 1):
+        code = normalize_code(row.get("code"))
+        df = prepared_bars.get(code)
+        record, reason = evaluate_breakout_or_retest(row, df, run_date, cfg)
+        if record is None and post_breakout_state(row) == "PRE_BREAKOUT":
+            record, reason = evaluate_accumulation(row, df, cfg)
+        if record is not None:
+            signals.append(record)
+        elif reason:
+            excluded.append({"code": code, "name": row.get("name", ""), "reason": reason})
+        if pt and (idx % 20 == 0 or idx == len(eligible_rows)):
+            pt.step_update("signal_plan", current=idx, total=len(eligible_rows), current_stage=f"追踪 {code}")
 
-    by_family_stats = {family: family_stats(rows) for family, rows in by_family.items()}
-    unique_codes = {p.get("code") for p in plans if p.get("code")}
+    # Sort strictly by V10 structure_score descending
+    signals.sort(
+        key=lambda item: (
+            -(safe_float(item.get("structure_score"), 0.0)),
+            item.get("code", ""),
+        )
+    )
+
+    by_type = {
+        "ACCUMULATION": [item for item in signals if item["signal_type"] == "ACCUMULATION"],
+        "BREAKOUT": [item for item in signals if item["signal_type"] == "BREAKOUT"],
+        "RETEST": [item for item in signals if item["signal_type"] == "RETEST"],
+    }
 
     summary = {
         "date": run_date,
-        "date_yy": date_yy,
-        "input_total": meta.get("total"),
+        "strategy_version": cfg["strategy_version"],
+        "schema_version": cfg.get("schema_version", SCHEMA_VERSION),
         "result_total": len(results),
-        "plan_total": len(plans),
-        "stock_total": len(unique_codes),
-        "new_total": sum(1 for p in plans if p.get("plan_action") == "NEW"),
-        "follow_total": sum(1 for p in plans if p.get("plan_action") == "FOLLOW"),
-        "quality_dist": {
-            "A": sum(1 for p in plans if p.get("target_quality") == "A"),
-            "B": sum(1 for p in plans if p.get("target_quality") == "B"),
-            "C": sum(1 for p in plans if p.get("target_quality") == "C"),
-        },
-        "by_setup_family": by_family_stats,
-        "data_issue_total": len(data_issues),
+        "vcp_eligible_total": len(eligible_rows),
+        "signal_total": len(signals),
+        "plan_total": len(signals),
+        "stock_total": len({item["code"] for item in signals}),
+        "accumulation_total": len(by_type["ACCUMULATION"]),
+        "breakout_total": len(by_type["BREAKOUT"]),
+        "retest_total": len(by_type["RETEST"]),
         "excluded_total": len(excluded),
-        "overextended_total": sum(1 for item in excluded if "超过突破计划上沿" in item.get("reason", "")),
-        "strategy_version": STRATEGY_VERSION,
-        "strategy_file": STRATEGY_PATH,
-        "quant_strategy_version": meta.get("strategy_version", ""),
-    }
-
-    return {
-        "meta": {
-            "schema": "huaxin_signal_plan_v1",
-            "date": run_date,
-            "date_yy": date_yy,
-            "quant_run": f"strategy_data.sqlite:quant:{run_date}",
-            "strategy_version": STRATEGY_VERSION,
-            "strategy_file": STRATEGY_PATH,
-        },
-        "summary": summary,
-        "sections": {
-            "by_family": by_family,
-            "data_issues": data_issues,
-            "excluded": excluded,
-        },
-        "plans": plans,
-    }
-
-
-def write_json_plan(date_yy, plan):
-    PLAN_DIR.mkdir(parents=True, exist_ok=True)
-    path = PLAN_DIR / f"signal_plan_{date_yy}.json"
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(plan, f, ensure_ascii=False, indent=2)
-    return path
-
-
-def llm_context_for_plan(plan):
-    volume_text = fmt_volume_range(plan.get("volume_min"), plan.get("volume_max"))
-    price_text = fmt_price_range(plan.get("trigger_price_low"), plan.get("trigger_price_high"))
-    a_class_available = plan.get("target_quality") == "A"
-    ideal_volume_text = fmt_a_volume_range(plan)
-    ideal_price_text = fmt_a_price_range(plan)
-    formula_ref = plan.get("formula_ref") or {}
-    model2_inputs = formula_ref.get("model2_plan_inputs") or {}
-    return {
-        "code": plan.get("code", ""),
-        "name": plan.get("name", ""),
-        "setup_family": plan.get("setup_family", ""),
-        "plan_action": plan.get("plan_action", ""),
-        "target_quality": plan.get("target_quality", ""),
-        "model2_stage": plan.get("model2_stage", ""),
-        "model2_setup_signal": plan.get("model2_setup_signal", ""),
-        "structure_score": plan.get("structure_score", ""),
-        "structure_risk_score": plan.get("structure_risk_score", ""),
-        "close": plan.get("close", ""),
-        "volume": fmt_volume_value(plan.get("volume")),
-        "a_class_available": a_class_available,
-        "trigger_price_range": price_text,
-        "ideal_price_range": ideal_price_text,
-        "volume_requirement": volume_text,
-        "ideal_volume_requirement": ideal_volume_text,
-        "invalid_price": fmt_price(plan.get("invalid_price")),
-        "model2_threshold_source": formula_ref.get("source", ""),
-        "model2_plan_inputs": model2_inputs if a_class_available else {},
-    }
-
-
-def plan_key(plan):
-    return f"{plan.get('code')}|{plan.get('setup_family')}|{plan.get('plan_action')}"
-
-
-def deterministic_note_for_plan(plan):
-    family = plan.get("setup_family", "")
-    action = "延续" if plan.get("plan_action") == "FOLLOW" else "触发"
-    trigger_price = fmt_price_range(plan.get("trigger_price_low"), plan.get("trigger_price_high"))
-    volume_req = fmt_volume_range(plan.get("volume_min"), plan.get("volume_max"))
-    invalid = fmt_price(plan.get("invalid_price"))
-    formula_ref = plan.get("formula_ref") or {}
-    anchor = formula_ref.get("support_anchor") or "结构支撑"
-    pivot = formula_ref.get("pivot")
-
-    if family == "BREAKOUT":
-        pivot_text = f"pivot {fmt_price(pivot)}" if pivot else "突破位"
-        note = f"普通买点触发价{trigger_price}对应{pivot_text}上方{action}，量能需{volume_req}，失效价{invalid}控制跌回突破位风险"
-    elif family == "PULLBACK":
-        note = f"普通买点触发价{trigger_price}对应{anchor}附近缩量回踩{action}，量能需{volume_req}，失效价{invalid}控制破位风险"
-    elif family == "RETEST":
-        note = f"普通买点触发价{trigger_price}对应突破后回踩确认{action}，量能需{volume_req}，失效价{invalid}控制跌回结构风险"
-    else:
-        note = f"普通买点触发价{trigger_price}，量能需{volume_req}，失效价{invalid}"
-
-    if plan.get("target_quality") == "A":
-        a_price = fmt_a_price_range(plan)
-        a_volume = fmt_a_volume_range(plan)
-        if a_price != "-" and a_volume != "-":
-            note += f"；A类区间为{a_price}且量能{a_volume}"
-    return note
-
-
-def usable_llm_note(plan, note):
-    note = str(note or "")
-    if not note:
-        return False
-    forbidden = ["买入", "止损", "离场", "仓位", "建议"]
-    if any(word in note for word in forbidden):
-        return False
-    price_tokens = [
-        fmt_price(plan.get("trigger_price_low")),
-        fmt_price(plan.get("trigger_price_high")),
-    ]
-    has_price = any(token != "-" and token in note for token in price_tokens)
-    has_volume = "万手" in note or "量能" in note or "成交量" in note
-    return has_price and has_volume
-
-
-def chunks(items, size):
-    size = max(1, int(size or 1))
-    for idx in range(0, len(items), size):
-        yield items[idx:idx + size]
-
-
-def call_llm_notes(plans, progress_file=None):
-    """Generate concise explanations for each executable plan.
-
-    Returns (notes_by_key, status). Missing or failed LLM calls are non-fatal;
-    Markdown falls back to deterministic note generation.
-    """
-    if not CONFIG.get("reporting", {}).get("llm_enabled", False):
-        return {}, {
+        "llm": {
             "status": "skipped",
             "reason": "disabled",
             "requested": 0,
             "returned": 0,
-        }
-    api_key = os.environ.get("DEEPSEEK_API_KEY")
-    if not api_key:
-        return {}, {
-            "status": "skipped",
-            "reason": "DEEPSEEK_API_KEY missing",
-            "requested": len(plans),
-            "returned": 0,
-        }
-
-    model = os.environ.get("DEEPSEEK_MODEL", "deepseek-flash")
-    base_url = os.environ.get("DEEPSEEK_BASE_URL", "https://api.deepseek.com").rstrip("/")
-    status = {
-        "status": "pending",
-        "provider": "deepseek",
-        "model": model,
-        "base_url": base_url,
-        "requested": len(plans),
-        "returned": 0,
-        "batches": 0,
+        },
     }
-    system_prompt = (
-        "你是A股VCP买点计划解释助手。你的任务是解释 Signal Plan 已经算出的量价区间，"
-        "不能改动区间，不能提出新的价格或成交量，不能引入外部事实。\n"
-        "请分别用一句中文说明这个计划的价格锚点、量能要求和失效价依据。"
-        "若 a_class_available=false，不要提 A 类区间，只解释普通买点触发区和失效价。"
-        "每条说明要求35-60字，直接、具体，不要分项，不要使用冒号，提到关键锚点（如MA20/MA60/pivot/突破位）和量能条件。"
-        "不要使用买入、止损、离场、建议、仓位等最终交易措辞；只能说进入触发范围、计划失效或风险增大。"
-        "必须返回合法 JSON：{\"notes\":[{\"key\":\"传入key\",\"note\":\"说明\"}]}，key 必须原样保留，note 中不要使用英文双引号。"
-    )
 
-    notes = {}
-    errors = []
-    batch_size = int(CONFIG["reporting"].get("llm_batch_size", 20))
-    base_max_tokens = int(CONFIG["reporting"].get("llm_max_tokens", 2000))
-    total_batches = (len(plans) + batch_size - 1) // batch_size if plans else 0
-    for batch_idx, batch in enumerate(chunks(plans, batch_size)):
-        status["batches"] += 1
+    payload = {
+        "meta": {
+            "date": run_date,
+            "date_yy": date_yy,
+            "schema": cfg.get("schema_version", SCHEMA_VERSION),
+            "strategy_version": cfg["strategy_version"],
+            "quant_strategy_version": (quant_payload.get("meta") or {}).get("strategy_version", ""),
+            "generated_at": datetime.now().isoformat(timespec="seconds"),
+        },
+        "summary": summary,
+        "signals": signals,
+        "plans": signals,
+        "sections": {
+            "by_type": by_type,
+        },
+        "excluded": excluded[:100],
+    }
 
-        # Progress
-        if progress_file:
-            try:
-                first_plan = batch[0] if batch else {}
-                pt = ProgressTracker(progress_file)
-                pt.step_update("signal_plan", current_stage="LLM备注",
-                               total=total_batches, completed=batch_idx + 1,
-                               current_code=first_plan.get("code", "") if first_plan else "")
-            except Exception:
-                pass
-        payload = [
-            {
-                "key": plan_key(plan),
-                "plan": llm_context_for_plan(plan),
-            }
-            for plan in batch
-        ]
-        requested_keys = [item["key"] for item in payload]
-        last_exc = None
-        for _attempt in range(2):
-            try:
-                max_tokens = max(base_max_tokens, min(4000, 90 * len(batch)))
-                resp = requests.post(
-                    f"{base_url}/chat/completions",
-                    headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                    json={
-                        "model": model,
-                        "messages": [
-                            {"role": "system", "content": system_prompt},
-                            {
-                                "role": "user",
-                                "content": "解释以下计划，只返回合法 JSON：\n"
-                                + json.dumps({"plans": payload}, ensure_ascii=False),
-                            },
-                        ],
-                        "response_format": {"type": "json_object"},
-                        "stream": False,
-                        "temperature": 0.2,
-                        "max_tokens": max_tokens,
-                    },
-                    timeout=60,
-                )
-                resp.raise_for_status()
-                data = resp.json()
-                content = data["choices"][0]["message"].get("content", "")
-                parsed = parse_json_object_text(content)
-                batch_notes = parsed.get("notes") or {}
-                if isinstance(batch_notes, list):
-                    note_map = {
-                        str(item.get("key", "")).strip(): str(item.get("note", "")).strip()
-                        for item in batch_notes
-                        if isinstance(item, dict)
-                    }
-                elif isinstance(batch_notes, dict):
-                    note_map = {
-                        str(key).strip(): str(value).strip()
-                        for key, value in batch_notes.items()
-                    }
-                else:
-                    raise ValueError("notes is not an array or object")
-                for key in requested_keys:
-                    note = note_map.get(key, "")
-                    if note:
-                        notes[key] = note
-                missing = [key for key in requested_keys if key not in notes]
-                if missing:
-                    raise ValueError("missing notes: " + ",".join(missing[:5]))
-                if all(key in notes for key in requested_keys):
-                    last_exc = None
-                    break
-            except Exception as exc:
-                last_exc = exc
-        if last_exc is not None:
-            errors.append(f"batch({','.join(requested_keys[:3])}): {type(last_exc).__name__}: {str(last_exc)[:160]}")
-
-    status["returned"] = len(notes)
-    if len(notes) == len(plans):
-        status["status"] = "success"
-    elif notes:
-        status["status"] = "partial"
-        status["reason"] = f"returned {len(notes)} of {len(plans)} notes; " + " | ".join(errors[:3])
-    else:
-        status["status"] = "failed"
-        status["reason"] = " | ".join(errors[:5]) if errors else "no notes returned"
-    return notes, status
+    if pt:
+        pt.step_done(
+            "signal_plan",
+            summary=f"蓄力{summary['accumulation_total']} / 突破{summary['breakout_total']} / 回踩{summary['retest_total']}",
+        )
+    return payload
 
 
-def parse_json_object_text(content):
-    content = str(content or "").strip()
-    if content.startswith("```"):
-        content = re.sub(r"^```(?:json)?\s*", "", content)
-        content = re.sub(r"\s*```$", "", content).strip()
-    try:
-        return json.loads(content)
-    except json.JSONDecodeError:
-        start = content.find("{")
-        end = content.rfind("}")
-        if start >= 0 and end > start:
-            return json.loads(content[start:end + 1])
-        raise
+def write_json_plan(date_yy: str, payload: dict) -> Path:
+    PLAN_DIR.mkdir(parents=True, exist_ok=True)
+    path = PLAN_DIR / f"signal_plan_{date_yy}.json"
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh, ensure_ascii=False, indent=2)
+    return path
 
 
-def attach_llm_notes(plan, progress_file=None):
-    notes, status = call_llm_notes(plan.get("plans", []), progress_file=progress_file)
-    for item in plan.get("plans", []):
-        note = notes.get(plan_key(item))
-        item["llm_note"] = note if usable_llm_note(item, note) else deterministic_note_for_plan(item)
-    for rows in plan.get("sections", {}).get("by_family", {}).values():
-        for item in rows:
-            note = notes.get(plan_key(item))
-            item["llm_note"] = note if usable_llm_note(item, note) else deterministic_note_for_plan(item)
-    plan["summary"]["llm"] = status
-    return plan
-
-
-def plan_table(rows, limit=None):
+def signal_table(rows: list[dict], signal_type: str, limit: int | None = None) -> list[str]:
     if limit is not None:
         rows = rows[:limit]
+    if signal_type == "BREAKOUT":
+        lines = [
+            "| 代码 | 名称 | 结构分 | 现价 | Pivot | 最高收盘 | 滚动回踩参考 | 失效位 | 说明 |",
+            "|---|---|---:|---:|---:|---:|---|---:|---|",
+        ]
+        for r in rows:
+            tag = "（封板缩量豁免）" if r.get("limit_up_exempt") else ""
+            lines.append(
+                f"| {r['code']} | {r['name']} | {fmt_price(r.get('structure_score'))} | "
+                f"{fmt_price(r.get('close'))} | {fmt_price(r.get('structure_pivot'))} | {fmt_price(r.get('breakout_peak_close') or r.get('breakout_peak'))} | "
+                f"{fmt_price_range(r.get('window_low'), r.get('window_high'))} | {fmt_price(r.get('structure_invalid_price'))} | "
+                f"连续突破第{r.get('window_days', 1)}日{tag} |"
+            )
+        return lines
+
     lines = [
-        "| 代码 | 名称 | 动作 | 最高 | 触发价 | A级价 | 触发量 | A级量 | 失效 | 说明 |",
-        "|---|---|---|---|---|---|---|---|---|---|",
+        "| 代码 | 名称 | 结构分 | 现价 | 窗口区间 | 持续 | Pivot | 失效位 | 量能 | 波动收窄 |",
+        "|---|---|---:|---:|---|---:|---:|---:|---:|---:|",
     ]
     for r in rows:
+        vol_txt = (
+            fmt_pct(r["retest_volume_ratio"] * 100, 0)
+            if signal_type == "RETEST" and r.get("retest_volume_ratio") is not None
+            else fmt_ratio(r.get("volume_dry_up"))
+        )
         lines.append(
-            "| {code} | {name} | {action} | {quality} | {trigger_price} | {ideal_price} | "
-            "{volume} | {ideal_volume} | {invalid} | {note} |".format(
-                code=r.get("code", ""),
-                name=r.get("name", ""),
-                action=r.get("plan_action", ""),
-                quality=fmt_quality_label(r.get("target_quality", "")),
-                trigger_price=fmt_price_range(r.get("trigger_price_low"), r.get("trigger_price_high")),
-                ideal_price=fmt_a_price_range(r),
-                volume=fmt_volume_range(r.get("volume_min"), r.get("volume_max")),
-                ideal_volume=fmt_a_volume_range(r),
-                invalid=fmt_price(r.get("invalid_price")),
-                note=r.get("llm_note") or deterministic_note_for_plan(r),
-            )
+            f"| {r['code']} | {r['name']} | {fmt_price(r.get('structure_score'))} | "
+            f"{fmt_price(r.get('close'))} | {fmt_price_range(r.get('window_low'), r.get('window_high'))} | "
+            f"{r.get('window_days', 1)}日 | {fmt_price(r.get('structure_pivot'))} | {fmt_price(r.get('structure_invalid_price'))} | "
+            f"{vol_txt} | {fmt_ratio(r.get('volatility_contraction_ratio'))} |"
         )
     return lines
 
 
-def family_title(family):
-    titles = {
-        "PULLBACK": "PULLBACK 缩量回踩",
-        "BREAKOUT": "BREAKOUT 枢轴突破",
-        "RETEST": "RETEST 突破回踩确认",
-    }
-    return titles.get(family, family)
-
-
-def field_notes():
-    return [
-        "## 字段说明",
-        "",
-        "- `动作`: `NEW` 表示次日可能首次触发该类买点；`FOLLOW` 表示今日已触发同类买点，次日仍在有效区间时可延续观察。",
-        "- `最高`: Signal Plan 依据模型二结构分、风险分和买点阈值给出的该计划最高潜在等级；只有最高为 A级 的计划才展示 A 类量价区。",
-        "- `触发价`: 次日收盘价落入该区间，表示进入模型二同类普通买点的价位触发范围，不等同于 A 类买点。",
-        "- `A级价`: 普通触发区内更严格的 A 类价位区间；最高不足 A级 时不展示。",
-        "- `触发量`: 次日成交量需要满足的普通买点最低放量或最高缩量条件；“以上”多用于突破，“以下”多用于回踩。",
-        "- `A级量`: A 类买点需要满足的更严格量能条件；最高不足 A级 时不展示。",
-        "- `失效`: 跌破后不再按当前买点计划处理。",
-        "- `说明`: 默认使用确定性量价说明；仅配置启用 LLM 后使用生成说明，失败时回退为规则文本。具体公式来源保留在 JSON 的 `formula_ref` 中。",
-    ]
-
-
-def build_markdown(plan):
-    summary = plan["summary"]
-    sections = plan["sections"]
-    reporting = CONFIG["reporting"]
+def build_markdown(payload: dict) -> str:
+    summary = payload["summary"]
+    by_type = payload["sections"]["by_type"]
+    limit = int(CONFIG["reporting"].get("main_limit", 40))
     lines = [
-        f"# Signal Plan {summary['date']}",
+        f"# 信号与窗口追踪 {summary['date']}",
         "",
-        f"- 输入结果: {summary['result_total']} 只",
-        f"- 计划总数: {summary['plan_total']} 条 / {summary['stock_total']} 只股票",
-        f"- NEW: {summary['new_total']} 条",
-        f"- FOLLOW: {summary['follow_total']} 条",
-        f"- 最高等级分布: A级 {summary['quality_dist']['A']} / B级 {summary['quality_dist']['B']} / C级 {summary['quality_dist']['C']}",
+        f"- 策略版本：{summary['strategy_version']}",
+        f"- 输入 Quant：{summary['result_total']} 只（有效 VCP {summary['vcp_eligible_total']} 只）",
+        f"- 信号总数：{summary['signal_total']} 只（蓄力窗口 {summary['accumulation_total']} / 突破中 {summary['breakout_total']} / 回踩窗口 {summary['retest_total']}）",
+        "",
+        "> 固定双结构锚点（结构失效位、Pivot）绑定在整轮有效 VCP 上；列表按 V10 结构分降序排列，仅输出客观量价波动事实，不设主观信号分或买点结论。",
     ]
-    if summary.get("overextended_total"):
-        lines.append(
-            f"- 过度延伸排除: {summary.get('overextended_total', 0)} 只"
-        )
-    lines.extend([
-        "",
-        "> 表内价格和成交量均为已计算好的具体执行区间；公式来源保留在 JSON 的 formula_ref 中。",
-    ])
-    by_family = sections["by_family"]
-    for family in ["PULLBACK", "BREAKOUT", "RETEST"]:
-        lines.extend(["", f"## {family_title(family)}", ""])
-        rows = by_family.get(family, [])
+    titles = [
+        ("ACCUMULATION", "蓄力窗口（突破前收紧）"),
+        ("BREAKOUT", "突破中（单日及连续突破）"),
+        ("RETEST", "回踩窗口（突破后承接）"),
+    ]
+    for sig_type, title in titles:
+        lines.extend(["", f"## {title}", ""])
+        rows = by_type.get(sig_type, [])
         if rows:
-            lines.extend(plan_table(rows, reporting["main_limit"]))
+            lines.extend(signal_table(rows, sig_type, limit))
         else:
-            lines.append(f"今日没有 {family} 类买点计划。")
-    lines.extend([""])
-    lines.extend(field_notes())
+            lines.append("当前无处于该状态的标的。")
     return "\n".join(lines) + "\n"
 
 
-def write_markdown_plan(date_yy, markdown):
+def write_markdown_plan(date_yy: str, markdown: str) -> Path:
     PLAN_DIR.mkdir(parents=True, exist_ok=True)
     path = PLAN_DIR / f"signal_plan_{date_yy}.md"
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(markdown)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(markdown)
     return path
 
 
 def main():
     _load_dotenv()
-
-    parser = argparse.ArgumentParser(description="Model 4 Signal Plan: next-session VCP setup plans")
+    parser = argparse.ArgumentParser(description="Model 4 Signal & Window Tracker")
     parser.add_argument("--date", help="运行日期，支持 YYMMDD 或 YYYY-MM-DD；默认取最新 quant run")
-    parser.add_argument("--no-llm", action="store_true", help="跳过 LLM 说明生成，使用确定性量价说明兜底")
+    parser.add_argument("--no-llm", action="store_true", help="兼容参数（LLM 备注当前停用）")
     parser.add_argument("--progress-file", default=None, help="进度文件路径（供 daily.py 流水线使用）")
     args = parser.parse_args()
 
@@ -1136,31 +1411,26 @@ def main():
             if not dates:
                 raise FileNotFoundError("策略库中没有 Quant 日快照")
             trade_date = datetime.strptime(date_yy, "%y%m%d").date().isoformat() if date_yy else dates[-1]
-            payload = require_quant_document(strategy_conn, trade_date)
+            quant_payload = require_quant_document(strategy_conn, trade_date)
         date_yy = trade_date.replace("-", "")[2:]
     except (FileNotFoundError, ValueError) as exc:
         print(f"错误: {exc}")
         sys.exit(1)
-    plan = build_signal_plan(payload, date_yy, progress_file=args.progress_file)
-    if not args.no_llm:
-        plan = attach_llm_notes(plan, progress_file=args.progress_file)
+
+    payload = build_signal_plan(quant_payload, date_yy, progress_file=args.progress_file)
     with connect_strategy_db() as strategy_conn:
-        save_signal_plan(strategy_conn, plan, f"signal_plan/signal_plan_{date_yy}.json")
-        plan = load_strategy_document(strategy_conn, "signal_plan", plan["meta"]["date"])
-    json_path = write_json_plan(date_yy, plan)
-    md_path = write_markdown_plan(date_yy, build_markdown(plan))
+        save_signal_plan(strategy_conn, payload, f"signal_plan/signal_plan_{date_yy}.json")
+        payload = load_strategy_document(strategy_conn, "signal_plan", payload["meta"]["date"])
+    json_path = write_json_plan(date_yy, payload)
+    md_path = write_markdown_plan(date_yy, build_markdown(payload))
 
     print("=" * 70)
-    print("Model 4 Signal Plan")
+    print("Model 4 Signal & Window Tracker")
     print("=" * 70)
     print(f"Quant 策略库日期: {trade_date}")
     print(f"json: {json_path}")
     print(f"markdown: {md_path}")
-    print(f"summary: {plan['summary']}")
-
-    llm_status = plan.get("summary", {}).get("llm", {}).get("status")
-    if not args.no_llm and llm_status == "failed":
-        sys.exit(3)
+    print(f"summary: {payload['summary']}")
 
 
 if __name__ == "__main__":

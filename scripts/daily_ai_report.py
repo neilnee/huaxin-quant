@@ -270,7 +270,10 @@ def build_vcp_summary(source: dict, vcp_items: list) -> dict:
     return summary
 
 
-def signal_record_role(signal_kind: Any) -> str:
+def signal_record_role(signal_kind: Any, signal_type: Any = None) -> str:
+    st = str(signal_type or "").strip().upper()
+    if st in {"ACCUMULATION", "BREAKOUT", "RETEST"}:
+        return st
     return {
         "TRIGGERED": "TODAY_TRIGGER",
         "PLAN": "NEXT_DAY_PLAN",
@@ -281,10 +284,18 @@ def build_signal_items(source_items: list, vcp_by_code: dict, date_iso: str) -> 
     items = []
     for source in source_items:
         row = dict(source)
+        code = str(row.get("code") or "").strip()
+        if row.get("schema_version") == "signal_window_v1" or str(row.get("signal_type") or "").upper() in {"ACCUMULATION", "BREAKOUT", "RETEST"}:
+            role = signal_record_role(row.get("signal_kind"), row.get("signal_type"))
+            parent_structure_id = structure_id(code, row.get("structure_anchor")) or (vcp_by_code.get(code) or {}).get("structure_id")
+            row["record_role"] = role
+            row["signal_id"] = f"{code}:{date_iso}:{role}"
+            row["parent_structure_id"] = parent_structure_id
+            items.append(row)
+            continue
         plans = row.pop("setup_plan_inputs", None)
         plans = plans if isinstance(plans, dict) else {}
         matched_plan = matched_plan_type(row.get("setup_signal"))
-        code = str(row.get("code") or "").strip()
         role = signal_record_role(row.get("signal_kind"))
         plan_anchor = str(((row.get("plan_inputs") or {}).get("structure_anchor") or "")).strip()
         parent_structure_id = structure_id(code, plan_anchor)

@@ -208,6 +208,8 @@ def realized_events_for_date(conn, date_value: str, plan_dir: Path, market_db: P
         return []
     if plan_payload is None:
         plan_payload = json.loads(plan_path.read_text(encoding="utf-8"))
+    if (plan_payload.get("meta") or {}).get("schema") == "signal_window_v1":
+        return []
     strategy_version = entry_payload.get("meta", {}).get("strategy_version", "")
     seen: set[tuple[str, str, str, str]] = set()
     events = []

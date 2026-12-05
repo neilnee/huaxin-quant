@@ -1,452 +1,122 @@
-# Signal Plan: 次日信号计划层指令卡
+# Signal Plan: 信号与窗口追踪层指令卡
 
 - **版本管理**: 由 Git 分支与提交历史管理
-- **最近更新**: 2026-10-09（Plan仍为model4_signal_plan_v9；仓位提示signal_position_guidance_v3）
-- **所属模型**: 模型四 Tracker
+- **最近更新**: 2026-12-05（重构为信号与窗口追踪体系 `model4_signal_window_v1`）
+- **所属模型**: 模型四 Tracker（信号发现层）
 - **策略配置**: `strategies/04-signal-plan.json`
-- **核心目标**: 基于模型二已经识别出的有效 VCP 结构和当日买点事实，生成下一交易日可执行的量价触发计划，提前标出 A/B 类买点所需的收盘价区间、成交量区间和失效位。
+- **字段与公式参考**: [signal-plan-ref.md](signal-plan-ref.md)
+- **核心目标**: 在模型二已识别的有效 VCP 结构之上，基于可程序化定义的客观事实，输出**固定双结构锚点**、**三类信号（蓄力 / 突破 / 回踩）**、**两类跟踪窗口（蓄力窗口 / 回踩窗口）**及客观量价波动事实，供人工研究与盯盘使用。不再额外虚构主观“信号质量分”，列表统一按模型二 V10 **结构分**排序。
 
 ---
 
 ## 一、职责边界
 
-Signal Plan 只做次日量价计划，不重新识别 VCP，不替代模型二买点判定，不输出最终交易动作。
+本层只做结构之上的信号与窗口追踪，不重新识别 VCP 结构，不替代人工单 K 线供需研判，也不输出“买点结论”“A/B 级分级”或“次日分毫买价计划”。
 
-当前暂停 LLM 计划说明：`reporting.llm_enabled=false`，不发送说明生成请求；调用层返回 `status=skipped`、`reason=disabled`、`requested=0`、`returned=0`。页面与报告继续使用确定性量价说明，计划价格、量能和失效条件保持原计算规则。`--no-llm` 参数继续兼容。
+负责：
 
-Signal Plan 负责：
+- 读取策略库同日模型二全量 Quant 快照与本地共享行情库同日点时前复权日线。
+- 为每只有效 VCP 标的确定整轮结构**固定一致的两个锚点**：**结构失效位**与**结构突破位（Pivot）**。
+- 识别并持续追踪三类信号状态：
+  - **蓄力（`ACCUMULATION`）**：突破前在两锚点之间打开**蓄力窗口**，持续跟踪窗口是否在、持续天数与收紧质量。
+  - **突破（`BREAKOUT`）**：向上有效突破 Pivot，支持单日或多日连续突破（以连续创新高或封板延续），评估突破质量，并实时滚动计算**回踩参考窗口**。
+  - **回踩（`RETEST`）**：一轮突破不再创新高并进入回落整理后，锁定突破区间 `[Pivot, 突破高点]` 并跟踪**回踩窗口**与承接质量。
+- 将结果写入 `cache/strategy/strategy_data.sqlite`（`module="signal_plan"`），并发布 `signal_plan/signal_plan_<YYMMDD>.json` 与 `.md`。
+- 在 Dashboard 信号发现页叠加同日市场状态、申万二级板块阶段/趋势、发现来源、财务风险提示及资金验证（主力/融资）展示。
 
-- 读取策略库中的模型二全量快照。
-- 消费模型二 `setup_plan_inputs` 中的结构事实；RETEST 次日执行价区由 Signal Plan 按 NEW / FOLLOW 配置计算，不把模型二的结构回踩容忍下沿直接当作次日买入下沿。
-- 选择允许形成模型二买点的有效 VCP，或当日已触发买点的标的。
-- 计算下一交易日可能触发的买点计划。
-- 输出普通买点触发区、A 类买点量价区、最高潜在等级和失效价。
-- 按 PULLBACK / BREAKOUT / RETEST 三类买点统计和展示，区分首次触发计划和已触发后的延续计划。
-- 记录成熟结构被排除的原因，例如价格已超过突破计划上沿。
-- 为下一有效交易日保留可复用的量价阈值；回测层使用统一兑现判定评价计划命中情况。
+不负责：
 
-Signal Plan 不负责：
+- 重新计算 VCP 收缩段、`structure_stage` 或 V10 结构分。
+- 判定窗口内具体哪一根 K 线为买点或输出 A/B 级买点结论。
+- 判定估值安全边际、读取或修改持仓账本、输出自动仓位下单指令。
+- 盘中实时跟踪；本模块按收盘后日线数据更新。
 
-- 重新计算 `structure_stage` / `setup_signal`。
-- 重新定义买点硬条件或替代模型二评分。
-- 判断估值安全边际。
-- 读取或修改持仓账本。
-- 给出最终买入、卖出或仓位建议。
-- 盘中实时跟踪；本模块按收盘后数据生成下一交易日计划。
-
-### 前一交易日 Plan 命中审计
-
-前一有效交易日 `D` 发布的 Plan 只允许在 `D+1` 验收。回测层必须复用同一套价格、量能、失效位、结构轮次和生命周期判定，分别记录 A 类条件与常规条件是否命中，用于评价 Plan 的预测效果。
-
-当日买点事实只能来自模型二 `setup_signal`。Plan 命中不得补造当日信号、不得改变 VCP 列表资格、不得覆盖 Bloom 状态，也不得参与次日 Plan、估值候选、自选同步、仓位或 Bloom 冷却计数。
-
-当模型二当日买点与前日 Plan 的股票和买点类型一致时，Dashboard 只附加“前日计划命中”审计标签，并可标记来源为 `MODEL2_AND_PLAN`；没有 Plan 不影响当日买点成立。Plan 的 `A / REGULAR` 分层仅保留在回测数据中，不作为 Dashboard 的买点等级或评分展示。
-
-### Dashboard 市场环境提示
-
-信号发现页仅在信号详情中展示同一交易日的市场环境上下文，不增加列表列，也不改变 Signal Plan、模型二、Bloom、自选或交易状态。详情标题区域保留市场状态与板块标签；市场仓位比例、板块参与资格及依据统一展示在下方“仓位建议 / 条件仓位预案”，不再单独展示“市场板块提示”信息块。
-
-| `market_state.confirmed_state` | 提醒标签 |
-|---|---|
-| `OFFENSIVE` | 广泛参与 |
-| `SELECTIVE` | 结构参与 |
-| `RECOVERY_WATCH` | 修复参与 |
-| `CONSOLIDATING` | 小额参与 |
-| `DEFENSIVE` | 防御试探 |
-
-页面适配器只能读取 `market/data/market_context_<YYMMDD>.json` 的同日数据，并以 `market_state.confirmed_state` 作为仓位计算状态；尚在多日确认中的 `candidate_state` 只作潜在变化提示，不得提前改变仓位。不得回退到其他日期。文件缺失、状态缺失或状态未知时，必须显示“市场状态待确认 / 环境待确认”，并提示执行前先核对市场环境，不得静默省略。
-
-### Dashboard 来源与财务提示
-
-信号发现页的详情标题区域同时展示同日模型一来源和基础财务提示，不增加信号列表列，不改变模型一、模型二、Bloom、Signal Plan、回测或自选结果，也不调用 LLM。
-
-- 来源只读取同日 `pool/pool_<YYMMDD>.csv` 的 `pool_channel`：`CORE_QUALITY` 显示“核心质量池”，`EXPANSION_RS` 显示“RS扩展池”，`BOTH` 显示“双通道”。
-- `CORE_VERIFIED` 标的按模型一已有字段生成确定性提示，包括净利润为负、高负债、经营现金流为负、营收明显下滑、利润明显下滑、毛利率偏低，以及模型一已有的低 ROE、现金流偏弱、负债率偏高和估值偏高标签；没有风险时显示“财务硬筛通过”。
-- `FUNDAMENTAL_UNVERIFIED` 标的优先读取 `cache/signal_fundamentals/<code>.json` 中同日可用的成功快照，并展示规则生成的基础风险；缓存缺失、查询失败或字段不足时分别显示“财务未查询”“财务查询失败”或“财务数据不足”，不得把这些状态解释为基本面差。
-- 同日 Pool 文件或股票记录缺失时显示“来源待确认 / 财务待验证”，不得回退到其他日期，避免历史页面使用未来信息。
-- 市场环境、发现来源、财务提示和技术风险分为四组换行展示；标签较多时组内自动换行，不得混成一条长标签流。
-- 技术风险在 Dashboard 中必须按标准枚举去重后显示中文名称；同一枚举同时来自 `setup_risk_flags` 与 `structure_risk_flags` 时只显示一次。底层数据继续保留原始枚举供审计。
-- 这些标签只做风险提醒，不参与信号评分、计划等级、候选排序或交易判断。财务补查规则见 `instructions/signal-fundamentals.md`。
-
-### Dashboard 板块环境与仓位建议
-
-2026-10-09更新：本节计算位于 `scripts/dashboard_signals.py`，参数来自 `strategies/04-signal-plan.json` 的 `position_guidance`，仓位提示使用独立子版本，Plan计算版本不变。市场决定计划仓位使用比例，板块阶段与趋势决定参与资格，通过后不再乘板块或买点系数。计算口径、输入字段和输出见[仓位提示参考](signal-plan-ref.md)。本次只替换买点仓位提示，完整账户风控与持仓监控仍为后续工作。
-
-
-信号发现页保留模型二买点和 Signal Plan 事实，独立生成确定性仓位提示，不调用LLM或外部数据，不读取真实持仓或账户。输入为同日已有数据：
-
-```text
-模型二 setup_signal / setup_quality
-market/data/market_context_<YYMMDD>.json
-market/stock_strength_<YYMMDD>.csv
-market/sector_heat_<YYMMDD>.csv
-```
-
-板块沿用申万二级行业 `sw_l2_name` 对应的同名 `industry_sw_l2`；标签保留“板块 · 阶段 · +N 状态”。观察只允许+1/+2，转强允许0/+1/+2，主线允许-1/0/+1/+2，退潮全部暂停新参与。趋势只改变参与资格，不改变额度。市场及板块必须同日有效；数据积累、回填、阶段未知或趋势缺失／非法时暂不放行，不能把缺失趋势当0。
-
-弱势／防御使用10%—20%，修复20%—40%，结构行情40%—60%，趋势扩散仅规定最高80%，不补造下界。百分比表示计划仓位使用比例，不是账户总资产比例；系统不设置个人资金额度、不换算金额或输出持有标的数量限制。
-
-现有实际买点A/B参与、C/D观察的资格保持；三类买点和A/B不再决定不同的配置比例。次日Plan只显示“量价触发后”的同一市场配置预案，不把潜在等级当作实际买点。实际触发日须重算市场、板块、额度及数量。
-
-页面只展示市场仓位比例、板块资格及判断依据；已有持仓退出锚、实际交易和数量均不受提示变化影响。旧日期包保持旧公式及历史文案，不用新规则重写历史建议；从本次最新交易日发布包起使用新提示，后续工作流沿用。
-
-已有同日信号包只更新仓位展示时，从运行实例调用 `.venv/bin/python scripts/dashboard_signals.py --date YYMMDD --refresh-position`。命令先备份原包到 `.tmp/position_guidance_refresh/`，仅更新市场／板块展示与仓位字段，不重算信号、补查资金或刷新历史日期。该命令不替代每日工作流。
-
-仓位建议只影响 Dashboard 交易计划提示，不改变模型二 `suggested_position`、Signal Plan JSON、Bloom 生命周期、回测样本或自选同步。
-
-模型四当前信号层结构：
-
-```text
-模型四 Tracker
-├── Bloom：跨日生命周期和估值候选
-├── Signal Plan：次日量价触发计划
-└── Position：持仓账本和后续持仓策略
-```
+LLM 计划说明保持停用（`reporting.llm_enabled=false`），页面与报告仅输出确定性事实与质量拆解，`--no-llm` 参数继续兼容。
 
 ---
 
 ## 二、输入
 
-Signal Plan 按日期读取策略库中的同日 Quant 文档。策略库的事务与修订边界见 [strategy-data.md](strategy-data.md)。
-
-```text
-cache/strategy/strategy_data.sqlite
-```
-
-核心消费字段：
-
-```text
-code
-name
-model2_include
-structure_type
-structure_stage
-setup_signal
-action_hint
-suggested_position
-structure_score
-structure_risk_score
-structure_risk_flags
-setup_score
-setup_quality
-setup_plan_inputs
-support_price
-invalid_price
-breakout_level
-structure_pivot
-market_pivot
-pivot_distance
-last_contraction_low
-structure_valid
-structure_invalid_reason
-contraction_count
-contraction_pcts
-contraction_days
-contraction_group
-volume_pattern
-close
-MA20
-MA60
-MA120
-distance_ma20
-volume
-vol_ma5
-vol_ma20
-vol_ma60
-vol_ratio
-volume_dry_up
-chg_5
-chg_20
-run_date
-strategy_version
-post_breakout_state
-contraction_group
-```
-
-若模型二 JSON 缺少 `volume` / `vol_ma20` 等量能字段，Signal Plan 不得输出抽象公式作为执行计划；对应标的必须降级为 `DATA_ISSUE` 或跳过，并在 summary 中记录原因。若缺少 `setup_plan_inputs`，Signal Plan 可以使用兼容回退逻辑，但新版本模型二应提供该字段。
-
-每条 Plan 必须保存同一轮 VCP 的 `structure_anchor`。优先取 `contraction_group` 第一段的 `start_date`；缺失时依次使用收缩段开始日、结构突破日和兼容占位。该字段只用于下一交易日事实匹配和历史去重，不改变模型二结构判断。
+- 策略库：`cache/strategy/strategy_data.sqlite` 中同日 `quant` 当前文档。
+- 行情库：`cache/market_data/market_data.sqlite` 中截至目标交易日的原始日线与公司行为表，在内存中按点时前复权计算 ATR14、近 3 日振幅收缩比、涨停封板判定及突破后逐日波段高点。
+- 若目标标的缺少日线历史，不虚构波动或回踩波段指标，明确标记缺失项并降级处理。
 
 ---
 
-## 三、候选范围
+## 三、固定双结构锚点
 
-NEW Plan 以 `VCP_MATURE`、`VCP_TIGHT` 为常规候选。`VCP_FORMING` 只有达到近成熟高质量门槛时才允许提前生成 NEW Plan，避免两轮收缩刚形成就大范围预测。普通 `VCP_EARLY` 不进入计划；仅“前序突破仍强势且突破后新 VCP 已形成一轮有效缩量收缩”的专用例外可以生成 `PULLBACK` NEW Plan，不生成该新结构的 `BREAKOUT` Plan。
+只要整轮 VCP 结构仍然有效，以下两个锚点固定不变，不因进入蓄力、突破或回踩而改变定义：
 
-纳入条件：
-
-```text
-model2_include = true
-structure_type = VCP
-structure_valid = true
-且满足以下之一：
-  structure_stage in {VCP_FORMING, VCP_MATURE, VCP_TIGHT}
-  structure_stage = VCP_EARLY 且满足强势突破后新VCP专用门槛
-  setup_signal in {PULLBACK_BUY, BREAKOUT_BUY, RETEST_BUY}
-```
-
-排除条件：
-
-```text
-structure_stage in {TREND_WATCH, TREND_REBUILD, STRUCTURE_INVALID, NONE, DATA_ISSUE}
-structure_valid = false
-structure_risk_score >= risk_block_min_score
-structure_risk_flags 命中 hard_risk_flags
-缺少 close / structure_pivot / volume / vol_ma20 等必要字段
-```
-
-`VCP_FORMING` 生成 NEW Plan 必须同时满足：`structure_score ≥ 80`、`structure_risk_score ≤ 15`、`volume_pattern in {decreasing,drying}`、`pivot_distance ≥ -8%`、`post_breakout_state=PRE_BREAKOUT`。它只覆盖虽然仍为两轮收缩、但量能和位置已经接近成熟的少数结构。未达门槛的 FORMING 继续观察；当日已经触发买点时仍可按普通分支生成 FOLLOW Plan。风险硬阻断、结构有效性和生命周期门槛继续生效。
-
-强势突破后 `VCP_EARLY` 生成 NEW Plan 必须同时满足：模型二提供“之前已有突破并强势整理”上下文、前序突破冻结结构分达到策略门槛、当前只有突破后的新收缩、`volume_pattern in {decreasing,drying}`、当前结构分与风险分达到专用门槛、`post_breakout_state=PRE_BREAKOUT`。该计划只生成 `PULLBACK`，使用当前新 VCP 的 MA20 / MA60 / 最近收缩低点作为支撑与失效依据；旧 Pivot 和前序结构分只作附加参考，不生成或替代 `RETEST` 计划。
-
-该专用计划已经通过“前序突破有效 + 强势整理 + 新结构缩量”的组合门槛，最高潜在等级固定为 `B`、计划优先级为 `MEDIUM`。这只是对现有 `target_quality` 的专用映射：不得把前序冻结分累加进当前结构分，也不得提前标为 `A`；下一交易日真正触发后，实际买点等级仍由模型二按触发日量价重新计算。
-
-成熟结构若价格已经超过突破计划上沿，不输出追高计划，需进入 `excluded` 并在 summary 中计数。
-
-### 突破后生命周期约束
-
-`post_breakout_state` 是模型二对同一轮 VCP 首次有效突破后的状态判定。Signal Plan 不得把突破前的收缩结构跨越突破日重复用于新买点：
-
-| 模型二状态 | 允许的 Signal Plan |
-|---|---|
-| `PRE_BREAKOUT`（或旧版数据缺失该字段） | `PULLBACK`、`BREAKOUT`，沿用常规成熟结构规则 |
-| `POST_BREAKOUT_RETEST` | 仅在模型二当日确认 `RETEST_BUY` 时生成 `RETEST_FOLLOW`；未确认时只观察，不生成 `RETEST` 的 `NEW` 计划 |
-| `POST_BREAKOUT_HOT` | 不生成计划，避免追高 |
-| `POST_BREAKOUT_CONSOLIDATING` | 不生成计划，等待新的结构或有效回踩状态 |
-| `POST_BREAKOUT_FAILED` / `POST_BREAKOUT_EXPIRED` | 不生成计划，等待 VCP 重新构建 |
-
-因此，突破后状态不得输出旧结构的 `PULLBACK` 或 `BREAKOUT` 计划。`POST_BREAKOUT_RETEST` 本身只表示可继续评估的窗口，不等同于可执行买点；它必须先通过模型二的缩量、价格确认、长上影/风险和卖压阻断检查。这项约束优先于成熟阶段和当日信号的普通分支。
-
-`RETEST_FOLLOW` 复用模型二的统一回踩时间窗：突破后第 1-2 日为 `FAST`，仅标记时间、不限制潜在等级；第 3-10 日为 `STANDARD`；第 11-15 日为 `LATE`，最高 C；超过第 15 日不再生成次日计划。计划面向下一交易日，因此第 10 日生成的次日计划按 `LATE` 最高 C 处理，第 15 日即使当日仍有 `RETEST_BUY`，也不得为第 16 日续发计划。
-
-同一只股票在允许窗口内连续满足模型二 `RETEST_BUY` 时，可以连续生成 `RETEST_FOLLOW`。每一天都必须按当日量价重新确认，不因前一天已提示而禁止，也不因连续提示自动升级质量。该计划只提示下一交易日仍可能成立的机会条件，不读取或推断持仓，不表达“应加仓”，是否执行由用户自行判断。
+1. **结构失效位（`structure_invalid_price`）**：取当前有效收缩组的首段收缩低点（`contraction_group[0].low_price`）；不随后续子收缩段收紧而上抬，允许价格在大结构内反复重整。失效以**收盘跌破**为准。
+2. **结构突破位（`structure_pivot`）**：取模型二识别的结构枢轴 `structure_pivot`（突破后锁定为 `structure_breakout_level`）。
 
 ---
 
-## 四、计划类型
+## 四、三类信号与两类窗口规则
 
-Signal Plan 只输出三类买点计划，不输出等待突破或等待回踩等非执行观察条件；这类观察由 Bloom 负责。Signal Plan 是模型二买点逻辑的前置分析层，原则上只把模型二输出的阈值转化为次日执行区间和统计展示。
+### 4.1 蓄力信号 + 蓄力窗口（`ACCUMULATION`）
 
-`setup_family` 使用大写枚举：
+适用对象：突破前有效 VCP（`post_breakout_state = PRE_BREAKOUT`、`structure_valid = true`、`model2_include = true`），**或前序试探突破回破 Pivot 失效后、整轮结构仍有效（未跌破结构失效位且未被模型二判 `POST_BREAKOUT_FAILED` / 过期）并回落至 Pivot 下方的标的**；未命中硬风险排除，且 `structure_score >= min_structure_score`。
 
-| setup_family | 含义 |
-|--------------|------|
-| `PULLBACK` | 缩量回踩类买点 |
-| `BREAKOUT` | 枢轴突破类买点 |
-| `RETEST` | 突破后回踩确认类买点 |
+开窗与维持条件（聚焦结构收紧 + 量能与波动，不再附加冗余的 Pivot 距离上限）：
 
-`plan_action` 使用大写枚举：
+- 收缩段数量 ≥ 2，且末端相对首段存在低点/重心抬升。
+- 蓄力窗口定义为 `[最近抬升收缩低点, structure_pivot]`。
+- 当日收盘位于蓄力窗口内（未破窗口下沿、未突破 Pivot）。
+- **量能收敛门槛**：`5/20量比 <= max_volume_dry_up`（默认 `1.0`），排除明显放量杂音。
+- **波动收窄门槛**：`近3日平均振幅 / ATR14 <= max_volatility_ratio`（默认 `0.95`，无日线基准时标明待补）。
+- 未出现明显的放量破位下行。
 
-| plan_action | 含义 |
-|-------------|------|
-| `NEW` | 下一交易日可能首次触发的买点计划 |
-| `FOLLOW` | 当日已经触发买点，下一交易日仍可延续参与的条件计划 |
+窗口失效：收盘跌破蓄力窗口下沿 → 蓄力窗口关闭（若仍高于结构失效位，整轮 VCP 仍可继续观察并在重新收紧后再次开窗）。
 
-`setup_type` 使用大写枚举：
+客观事实展示：呈现**收缩结构、量能收敛、波动收窄、窗口位置**四项客观数据，不额外打“信号分”，也不替人下买点结论。
 
-| setup_type | 含义 |
-|------------|------|
-| `PULLBACK_BUY` | 成熟结构内缩量回踩计划 |
-| `BREAKOUT_BUY` | 成熟结构枢轴突破计划 |
-| `RETEST_BUY` | 已突破后的缩量回踩确认计划 |
-| `PULLBACK_FOLLOW` | 当日回踩买点后的次日延续计划 |
-| `BREAKOUT_FOLLOW` | 当日突破买点后的次日延续计划 |
-| `RETEST_FOLLOW` | 当日回踩确认买点后的次日延续计划 |
+### 4.2 突破信号（`BREAKOUT`，无固定窗口期）
 
-当日 `setup_signal=PULLBACK_BUY` 时，Signal Plan 必须输出 `PULLBACK_FOLLOW`。若该股票同时属于成熟结构且收盘价仍低于突破触发价，可以额外输出 `BREAKOUT_BUY` 的 `NEW` 计划，用于描述次日可能发生的枢轴突破买点。
+适用对象：模型二识别出有效突破（具备突破日与突破位）且突破时冻结结构分达标（`>= min_breakout_structure_score`），未命中硬风险排除。
 
----
+判定与连续突破规则：
 
-## 五、执行区间输出原则
+- 突破日需满足基础价量质量（收盘站稳 Pivot 以上、收盘位置与上影控制、放量配合）。
+- **一字板 / 极缩量封板豁免**：突破日触及对应板块涨停幅度且收盘封板时，豁免放量检查并显式标注“封板缩量豁免”。
+- **多日连续突破**：自突破日起逐日追踪本轮突破高点 `breakout_peak`；在连续突破波段中，后续交易日只要继续创本轮新高（或继续封涨停）且收盘守住 Pivot，即保持在 `BREAKOUT` 延续状态并刷新 `breakout_peak` 与突破天数。
+- **回踩后重回突破中**：进入回踩整理后，须创盘中波段新高（`high > breakout_peak`）、封板，或放量强阳创收盘新高才重新切回 `BREAKOUT`，避免前高上影下方的缩量小阳误报突破。
+- **滚动回踩参考窗口**：在 `BREAKOUT` 阶段即根据当前 `[Pivot, breakout_peak]` 实时计算并展示回踩参考区间，随新高滚动上移。
 
-Markdown 主表必须给出已经计算好的具体数值，不得展示乘法公式。
+客观事实展示：呈现**突破推进、量能配合（仅统计当前突破波段量能，含封板豁免标记）、收盘留存、结构底色**四项客观数据。
 
-允许：
+### 4.3 回踩信号 + 回踩窗口（`RETEST`）
 
-```text
-普通买点触发价：332.00-355.10
-A类价格区：335.30-345.20
-普通触发量能：128万手以上
-A类量能：166万手以上
-失效价：316.40
-```
+适用对象：已完成一轮有效突破，突破波段暂停（不再创新高并进入回落整理），且处于回踩观察期限内（距突破高点不超过 `max_days_after_peak`，距突破日不超过 `max_days_after_breakout`）。
 
-禁止：
+回踩窗口规则：
 
-```text
-普通买点触发价：pivot * 1.01 到 pivot * 1.08
-普通触发量能：vol_ma20 * 1.0 以上
-```
+- 以上一轮锁定的突破波段 `[Pivot, breakout_peak]` 按 **60% 最大回吐比例**并以 **`Pivot` 为硬底线**确定窗口区间 `[window_low, breakout_peak]`（窗口下沿绝不低于 `Pivot`，盘中小幅刺破允许但收盘跌破即突破失败）；具体公式见 [signal-plan-ref.md](signal-plan-ref.md)。
+- 窗口维持：收盘不跌破 `window_low`、不跌破 `structure_invalid_price`，**回踩期均量不超过突破波段均量（`retest_volume_ratio <= 1.0`）**，且未触发突破后放量暴跌阴线。
+- 窗口失效与状态回流：收盘跌穿 `window_low`（含跌破 `Pivot` 硬底线）即判定**本轮突破波段失效**、切回待恢复状态（不再直接判整轮结构死亡）；后续只要未跌破固定结构失效位且未被模型二判深度失败/过期：
+  - 若在 Pivot 下方重新满足蓄力条件（守住蓄力下沿、缩量、波动收窄、无放量砸盘），自动回流 **`ACCUMULATION`（蓄力窗口）** 并注明前序突破失败记录；
+  - 若后续某交易日重新满足完整突破质量（放量有效站上 Pivot 且强收盘，或封板），自动重置波段起点与峰值，开启新一轮 **`BREAKOUT`（突破中）**。
+- 回踩放量异常、出现放量暴跌阴线或超出最长观察期则退出当前回踩窗口；收盘跌破固定 `structure_invalid_price` 则整轮结构失效退出。
 
-JSON 可以保留公式来源，放在 `formula_ref` 中，供复盘和调参使用。
-
-价格保留 2 位小数；成交量 JSON 保留原始数据源数值，Markdown 统一展示为“万手”。当上限为空时，Markdown 展示为“以上”。
+客观事实展示：呈现**突破成果保留（按收盘高点口径）、回踩量能、回踩波动、企稳迹象**四项客观数据。
 
 ---
 
-## 六、买点计划规则
+## 五、Dashboard 信号发现页展示约束
 
-### 6.1 BREAKOUT_BUY
-
-适用对象：
-
-```text
-structure_stage in {VCP_MATURE, VCP_TIGHT}
-close 未明显突破延伸
-```
-
-区间规则：
-
-```text
-普通买点触发价 = [structure_pivot × close_buffer_ratio, structure_pivot × max_close_extension_ratio]
-A类价格区 = [structure_pivot × ideal_low_ratio, structure_pivot × ideal_high_ratio]
-B 类量能 = min(vol_ma20 × volume_ma20_ratio, vol_ma5 × volume_ma5_ratio) 以上
-A 类量能 = vol_ma20 × ideal_volume_min_ratio 以上
-```
-
-等级判定：
-
-| 等级 | 条件 |
-|------|------|
-| A | 价格落在 A 类价格区，成交量达到 A 类量能，结构分和风险满足 A 类阈值 |
-| B | 价格落在普通买点触发价区，成交量达到 B 类量能，结构分和风险满足 B 类阈值 |
-| C | 价格或量能只满足最低边界，或结构分不足 A/B |
-
-超过 `structure_pivot × overextended_ratio` 的计划不得输出买点计划；是否等待回踩由 Bloom 观察项处理。
-
-### 6.2 PULLBACK_BUY
-
-适用对象：
-
-```text
-structure_stage in {VCP_MATURE, VCP_TIGHT}
-价格仍在结构内，未突破延伸
-```
-
-回踩支撑优先级：
-
-```text
-MA20
-MA60
-last_contraction_low
-support_price
-```
-
-区间规则：
-
-```text
-普通买点触发价 = [support_anchor × pullback_low_ratio, support_anchor × pullback_high_ratio]
-A类价格区 = [support_anchor × ideal_low_ratio, support_anchor × ideal_high_ratio]
-B 类缩量 = vol_ma20 × volume_max_ratio 以下
-A 类缩量 = vol_ma20 × ideal_volume_max_ratio 以下
-失效价 = 低于触发区下沿的最近有效失效位，优先取 last_contraction_low × invalid_low_ratio、支撑锚点 × invalid_anchor_ratio、模型二 invalid_price 中低于触发区下沿的最高值
-```
-
-等级判定：
-
-| 等级 | 条件 |
-|------|------|
-| A | 价格落在 A 类价格区，成交量低于 A 类缩量上限，未破失效价，结构分和风险满足 A 类阈值 |
-| B | 价格落在触发区，成交量低于 B 类缩量上限，未破失效价 |
-| C | 回踩位置或缩量等级不足，只作观察 |
-
-### 6.3 RETEST_BUY
-
-仅对已经突破过的结构生成。
-
-若当日 `setup_signal=BREAKOUT_BUY`，下一交易日只生成 `BREAKOUT_FOLLOW`；不会输出 `RETEST_BUY`，因为模型二 RETEST 需要已经发生有效突破后的回踩确认，第一版不凭空生成等待项。
-
-普通成熟结构不得因为 `close >= structure_pivot × close_buffer_ratio` 自动生成 `RETEST_BUY` 的 `NEW` 计划。`RETEST` 只在模型二已经识别出 `RETEST_BUY` 时输出 `FOLLOW`。
-
-区间规则：
-
-```text
-回踩收盘价 = [structure_pivot × retest_low_ratio, structure_pivot × retest_high_ratio]
-确认价 = max(structure_pivot, MA10 或 close)
-B 类缩量 = 当前突破日 volume × pullback_volume_max_ratio 以下
-A 类缩量 = 当前突破日 volume × ideal_pullback_volume_max_ratio 以下
-失效价 = structure_pivot × invalid_ratio
-```
-
-RETEST 的 `structure_pivot`、突破量和 `invalid_price` 继续优先继承模型二事实；次日 `trigger_price_low/high` 与 `ideal_price_low/high` 必须由 Signal Plan 当前 `retest_buy` / `retest_follow` 配置计算，不得用模型二 `setup_plan_inputs.retest.price_low/high` 或 `ideal_price_low/high` 覆盖。模型二的 `price_low` 是当日结构回踩容忍边界，不等同于次日执行下沿。计划必须满足 `trigger_price_low > invalid_price`，使“未失效但未重新确认”的价格区间保持为等待状态。
-
-若模型二未输出 MA10，Signal Plan 第一版用 `structure_pivot` 作为确认价，不自行重新拉行情计算 MA10。
+- 页面统一按 **全部 / 蓄力窗口 / 突破中 / 回踩窗口** 切换，不再区分“当日买点 / 次日计划”，不再展示 A/B/C 买点等级、“A级价格区”或拍脑门式的“信号质量分”；列表统一按 **V10 结构分降序**排列。
+- 详情页展示固定双结构锚点、窗口区间可视化标尺（含现价位置与持续天数）、对应四项客观信号特征与事实依据，并叠加同日市场状态、申万二级板块阶段/趋势、发现来源、财务风险及资金验证（主力/融资）。
+- 市场状态、板块与财务/来源提示严格使用同日数据，不得回退到其他日期；文件或字段缺失时明确标示待确认，不静默省略。
+- 历史旧版数据包（`signal_window_v1` 之前）保持只读兼容展示，不重写历史发布包。
 
 ---
 
-## 七、输出
+## 六、输出与验收
 
-文件输出：
-
-```text
-signal_plan/signal_plan_<YYMMDD>.json
-signal_plan/signal_plan_<YYMMDD>.md
-```
-
-Signal Plan 必须先写入 `cache/strategy/strategy_data.sqlite`，再从数据库当前版本发布上述文件；输入 Quant 也优先读取同库快照。该存储顺序不改变任何计划生成条件，详细契约见 `instructions/strategy-data.md`。
-
-每条计划标准字段：
-
-```text
-code
-name
-plan_type
-setup_family
-plan_action
-setup_type
-setup_signal
-target_quality
-plan_priority
-model2_stage
-model2_setup_signal
-post_breakout_state
-structure_score
-structure_risk_score
-structure_risk_flags
-close
-volume
-vol_ma20
-trigger_price_low
-trigger_price_high
-ideal_price_low
-ideal_price_high
-volume_min
-volume_max
-ideal_volume_min
-ideal_volume_max
-invalid_price
-formula_ref
-plan_reason
-risk_note
-strategy_version
-```
-
-Markdown 报告分区：
-
-1. 汇总统计
-2. PULLBACK
-3. BREAKOUT
-4. RETEST
-5. 字段说明
-
-主表列：
-
-```text
-代码 | 名称 | 动作 | 最高 | 触发价 | A级价 | 触发量 | A级量 | 失效 | 说明
-```
-
----
-
-## 八、验收标准
-
-- 不处理普通 `VCP_FORMING` 的首次计划。
-- 不输出 `WAIT_*` 非执行等待条件。
-- 同一股票可以出现在多个买点类型下，统计必须同时提供计划数和去重股票数。
-- A/B 类计划必须展示具体价格和具体成交量范围。
-- 公式不得出现在 Markdown 主表的执行区间中。
-- 缺少量能字段时不得输出伪区间。
-- 高风险或硬风险标的不得进入 A/B 主表。
-- 突破后生命周期必须限制计划类型：`POST_BREAKOUT_RETEST` 仅可在模型二已输出 `RETEST_BUY` 时生成 `RETEST_FOLLOW`；其余突破后状态不得沿用旧 VCP 输出 `PULLBACK` / `BREAKOUT`。
-- `FOLLOW_SETUP_PLAN` 不等同于昨日买点自动顺延，必须重新计算次日可参与区间。
-- RETEST 次日执行区间必须使用 Signal Plan 的 NEW / FOLLOW 配置，且触发下沿严格高于继承的失效价；模型二结构容忍下沿不得直接成为执行下沿。
-- Signal Plan 不更新 Bloom 状态、不写持仓账本、不输出最终交易建议。
+- 权威落库：`cache/strategy/strategy_data.sqlite`（`module="signal_plan"`）。
+- 导出产物：`signal_plan/signal_plan_<YYMMDD>.json`、`signal_plan/signal_plan_<YYMMDD>.md`、`dashboard/data/<YYYYMM>/signals_context_<YYMMDD>.js`。
+- 验收要求：
+  - 三类信号互斥且状态清晰，同一有效结构在同日只归属一个当前信号状态。
+  - 所有窗口区间与锚点均输出具体数值，不输出未计算公式；缺日线时不伪造波动指标。
+  - 封板缩量突破不被放量门槛误杀；连续新高正确归类为突破延续并滚动更新回踩参考窗口。
+  - 跌穿蓄力窗口下沿或回踩窗口下沿的标的退出对应窗口。

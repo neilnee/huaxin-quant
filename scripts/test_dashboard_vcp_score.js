@@ -52,6 +52,9 @@ const row = {
 };
 const card = label => detail.innerHTML.match(new RegExp(`<div class="vcp-score-item[^\"]*"><span>${label}</span><div class="vcp-score-value">([\\s\\S]*?)<\\/div><\\/div>`))?.[1];
 context.renderVcpDetail(row);
+assert(detail.innerHTML.includes('class="detail-code-copy" data-copy-code="002543"'));
+assert(detail.innerHTML.includes('class="icon-copy"'));
+assert(detail.innerHTML.includes('class="icon-check"'));
 assert.equal(card("推进成果"), "<b>16.13</b><small>满分 30</small>");
 assert.equal(card("优质收缩序列"), "<b>6.00</b>");
 assert.equal(card("确认型重置"), "<b>0.00</b>");
@@ -100,6 +103,7 @@ context.renderVcpDetail({...row, structure_score_details: {...row.structure_scor
 assert.equal(card("确认型重置"), "<b>0.00</b>");
 assert.equal(card("末端承接"), "<b>0.00</b>");
 context.renderVcpDetail({name: "旧包", score_components: {structure: 25, volume: 20, trend: 15, position: 10}});
+assert(!detail.innerHTML.includes("detail-code-copy"));
 assert(!detail.innerHTML.includes("推进成果"));
 assert(!detail.innerHTML.includes("优质收缩序列"));
 assert(!detail.innerHTML.includes("满分"));

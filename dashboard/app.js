@@ -32,6 +32,178 @@ const BACKTEST_STRUCTURE_PAGE_SIZE=20;
 const $ = (id) => document.getElementById(id), pct = (v, d = 2) => v == null ? "—" : `${Number(v).toFixed(d)}%`, cls = (v) => v > 0 ? "positive" : v < 0 ? "negative" : "";
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
 const monthPath = (date) => `20${date.slice(0,4)}`;
+const SPLIT_DOCK_TOP = 58;
+const SPLIT_GESTURE_GAP_MS = 150;
+const splitScrollState = {
+  dockBrake: false,
+  dockAt: 0,
+  dockMinDelta: Infinity,
+  topBrake: false,
+  topAt: 0,
+  topMinDelta: Infinity,
+  lastWheelTs: 0,
+  wasAboveDock: true,
+};
+function resetSplitScrollState() {
+  splitScrollState.dockBrake = false;
+  splitScrollState.dockAt = 0;
+  splitScrollState.dockMinDelta = Infinity;
+  splitScrollState.topBrake = false;
+  splitScrollState.topAt = 0;
+  splitScrollState.topMinDelta = Infinity;
+  splitScrollState.lastWheelTs = 0;
+  splitScrollState.wasAboveDock = true;
+}
+function getActiveSplitBoard() {
+  if (typeof window === "undefined" || window.innerWidth <= 1000) return null;
+  if (activeModule === "vcp") {
+    const layout = document.querySelector("#vcp-content .vcp-tracking-layout");
+    return layout ? { layout, list: $("vcp-list-scroll"), detail: $("vcp-detail") } : null;
+  }
+  if (activeModule === "signals") {
+    const layout = document.querySelector("#signals-content .sig-tracking-layout");
+    return layout ? { layout, list: $("signals-list-scroll"), detail: $("signals-detail") } : null;
+  }
+  return null;
+}
+function getSplitDockY(layout) {
+  const rectTop = layout.getBoundingClientRect().top + window.scrollY;
+  const maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+  return Math.min(maxScroll, Math.max(0, Math.round(rectTop - SPLIT_DOCK_TOP)));
+}
+function normalizeWheelDeltaY(ev) {
+  if (ev.deltaMode === 1) return ev.deltaY * 32;
+  if (ev.deltaMode === 2) return ev.deltaY * window.innerHeight * 0.85;
+  return ev.deltaY;
+}
+function shouldKeepInertiaBrake(now, absDelta, engagedAt, minDelta, gap) {
+  if (gap >= SPLIT_GESTURE_GAP_MS) return false;
+  if (now - engagedAt >= 160 && minDelta <= 8 && absDelta >= minDelta * 2.5 + 8) return false;
+  return true;
+}
+function initSplitPaneScrollDocking() {
+  window.addEventListener("scroll", () => {
+    const board = getActiveSplitBoard();
+    if (!board) { resetSplitScrollState(); return; }
+    const dockY = getSplitDockY(board.layout);
+    const docked = dockY > 0 && window.scrollY >= dockY - 2;
+    if (splitScrollState.wasAboveDock && docked) {
+      const now = performance.now();
+      splitScrollState.dockBrake = true;
+      splitScrollState.dockAt = now;
+      splitScrollState.dockMinDelta = Infinity;
+      splitScrollState.lastWheelTs = now;
+    }
+    splitScrollState.wasAboveDock = !docked;
+  }, { passive: true });
+
+  document.addEventListener("wheel", (ev) => {
+    if (ev.ctrlKey) return;
+    const board = getActiveSplitBoard();
+    if (!board) return;
+    const dy = normalizeWheelDeltaY(ev);
+    if (!dy || Math.abs(ev.deltaX) > Math.abs(ev.deltaY)) return;
+    const now = performance.now();
+    const gap = now - splitScrollState.lastWheelTs;
+    splitScrollState.lastWheelTs = now;
+
+    const pane = ev.target.closest?.("#vcp-detail, #vcp-list-scroll, #signals-detail, #signals-list-scroll");
+    if (!pane || !board.layout.contains(pane)) return;
+
+    const absDy = Math.abs(dy);
+    const dockY = getSplitDockY(board.layout);
+    const docked = dockY <= 0 || window.scrollY >= dockY - 2;
+
+    if (dy > 0) {
+      splitScrollState.topBrake = false;
+      if (!docked) {
+        ev.preventDefault();
+        const nextY = Math.min(dockY, window.scrollY + dy);
+        window.scrollTo(window.scrollX, nextY);
+        if (nextY >= dockY - 1) {
+          splitScrollState.dockBrake = true;
+          splitScrollState.dockAt = now;
+          splitScrollState.dockMinDelta = absDy;
+          splitScrollState.wasAboveDock = false;
+        }
+        return;
+      }
+      if (splitScrollState.dockBrake) {
+        if (shouldKeepInertiaBrake(now, absDy, splitScrollState.dockAt, splitScrollState.dockMinDelta, gap)) {
+          splitScrollState.dockMinDelta = Math.min(splitScrollState.dockMinDelta, absDy);
+          ev.preventDefault();
+          return;
+        }
+        splitScrollState.dockBrake = false;
+      }
+      return;
+    }
+
+    splitScrollState.dockBrake = false;
+    if (pane.scrollTop > 0) {
+      splitScrollState.topBrake = true;
+      splitScrollState.topAt = now;
+      splitScrollState.topMinDelta = absDy;
+      return;
+    }
+    if (window.scrollY > 0) {
+      if (splitScrollState.topBrake) {
+        if (shouldKeepInertiaBrake(now, absDy, splitScrollState.topAt, splitScrollState.topMinDelta, gap)) {
+          splitScrollState.topMinDelta = Math.min(splitScrollState.topMinDelta, absDy);
+          ev.preventDefault();
+          return;
+        }
+        splitScrollState.topBrake = false;
+      }
+      ev.preventDefault();
+      window.scrollTo(window.scrollX, Math.max(0, window.scrollY + dy));
+      splitScrollState.wasAboveDock = window.scrollY < dockY - 2;
+    }
+  }, { passive: false });
+}
+const COPY_CODE_TIMERS = new WeakMap();
+function copyTextFallback(text) {
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.cssText = "position:fixed;top:-9999px;left:-9999px;opacity:0;pointer-events:none;";
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, text.length);
+  let ok = false;
+  try { ok = document.execCommand("copy"); } catch (_) { ok = false; }
+  ta.remove();
+  return ok;
+}
+async function copyStockCode(code) {
+  const value = String(code ?? "").trim();
+  if (!value) return false;
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    try {
+      await navigator.clipboard.writeText(value);
+      return true;
+    } catch (_) {
+      // Fallback for file:// or restricted clipboard contexts.
+    }
+  }
+  return copyTextFallback(value);
+}
+function triggerCodeCopy(button) {
+  const code = button?.dataset?.copyCode;
+  if (!code) return;
+  copyStockCode(code).then((ok) => {
+    if (!ok || !button.isConnected) return;
+    button.classList.add("is-copied");
+    button.title = `已复制 ${code}`;
+    const prevTimer = COPY_CODE_TIMERS.get(button);
+    if (prevTimer) clearTimeout(prevTimer);
+    COPY_CODE_TIMERS.set(button, setTimeout(() => {
+      button.classList.remove("is-copied");
+      button.title = "点击复制代码";
+      COPY_CODE_TIMERS.delete(button);
+    }, 1500));
+  });
+}
 const DATE_ICON_SVG = '<svg class="date-cal-icon" viewBox="0 0 16 16" fill="none" aria-hidden="true"><rect x="2" y="3.2" width="12" height="10.8" rx="2" stroke="currentColor" stroke-width="1.35"/><path d="M5 1.8v2.6M11 1.8v2.6M2.4 6.6h11.2" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg>';
 const DATE_CHEVRON_SVG = '<svg class="date-chevron" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function formatReportDate(date) { return date && date.length === 6 ? `20${date.slice(0,2)}-${date.slice(2,4)}-${date.slice(4,6)}` : String(date || "—"); }
@@ -90,7 +262,7 @@ function renderCalendar(focusSelector = "") {
 }
 
 function renderModuleNav() { $("module-nav").innerHTML = Object.entries(MODULES).filter(([key]) => !HIDDEN_NAV_MODULES.has(key)).map(([key, label]) => `<button class="${key === activeModule ? "active" : ""}" data-module="${key}">${label}</button>`).join(""); $("module-nav").querySelectorAll("button").forEach((b) => b.onclick = () => { activeModule = b.dataset.module; renderModuleNav(); renderModule(); }); }
-function renderModule() { const market = $("market-content"), capital = $("capital-content"), vcp = $("vcp-content"), signals=$("signals-content"), backtest=$("backtest-content"), placeholder = $("module-placeholder"), date = $("date-control"); market.classList.add("hidden");capital.classList.add("hidden");vcp.classList.add("hidden");signals.classList.add("hidden");backtest.classList.add("hidden"); placeholder.classList.add("hidden"); date.classList.add("hidden"); if (activeModule === "market") { market.classList.remove("hidden"); date.classList.remove("hidden"); return; } if (activeModule === "capital") { capital.classList.remove("hidden"); date.classList.remove("hidden"); return; } if (activeModule === "vcp") { vcp.classList.remove("hidden"); date.classList.remove("hidden"); return; } if(activeModule==="signals"){signals.classList.remove("hidden");date.classList.remove("hidden");return;} if(activeModule==="backtest"){backtest.classList.remove("hidden");date.classList.remove("hidden");return;} placeholder.innerHTML = `<p class="section-label">${MODULES[activeModule]}</p><h2>模块尚未发布展示数据</h2><p>后续该模块将通过 <code>dashboard/data/</code> 发布独立数据包，由本面板只读展示。</p>`; placeholder.classList.remove("hidden"); }
+function renderModule() { const market = $("market-content"), capital = $("capital-content"), vcp = $("vcp-content"), signals=$("signals-content"), backtest=$("backtest-content"), placeholder = $("module-placeholder"), date = $("date-control"); document.querySelector(".shell")?.classList.toggle("is-split-workspace", activeModule === "vcp" || activeModule === "signals"); resetSplitScrollState(); market.classList.add("hidden");capital.classList.add("hidden");vcp.classList.add("hidden");signals.classList.add("hidden");backtest.classList.add("hidden"); placeholder.classList.add("hidden"); date.classList.add("hidden"); if (activeModule === "market") { market.classList.remove("hidden"); date.classList.remove("hidden"); return; } if (activeModule === "capital") { capital.classList.remove("hidden"); date.classList.remove("hidden"); return; } if (activeModule === "vcp") { vcp.classList.remove("hidden"); date.classList.remove("hidden"); return; } if(activeModule==="signals"){signals.classList.remove("hidden");date.classList.remove("hidden");return;} if(activeModule==="backtest"){backtest.classList.remove("hidden");date.classList.remove("hidden");return;} placeholder.innerHTML = `<p class="section-label">${MODULES[activeModule]}</p><h2>模块尚未发布展示数据</h2><p>后续该模块将通过 <code>dashboard/data/</code> 发布独立数据包，由本面板只读展示。</p>`; placeholder.classList.remove("hidden"); }
 
 function loadCapitalContext(date){return loadScriptContext("QUANT_DASHBOARD_CAPITAL_CONTEXTS",date,`data/${monthPath(date)}/capital_context_${date}.js`,`未找到 ${date} 的资金观测数据`);}
 async function loadCapital(date) {
@@ -490,7 +662,7 @@ function vcpDestructiveResetPanel(row){
   const daysOk=Number(checks.days_after_low)>=Number(checks.min_days_after_low||5);
   return `<section class="vcp-rebuild-panel ${ready?"ready":"pending"}"><div class="vcp-rebuild-head"><div><span>短期深跌重置</span><b>${esc(reset.peak_date||"—")} → ${esc(reset.low_date||"—")}</b></div><span class="vcp-rebuild-state">${ready?"趋势已重建":"趋势重建中"}</span></div><div class="vcp-rebuild-event"><div><span>高点收盘</span><b>${vcpNumber(reset.peak_close,2)}</b></div><div><span>低点收盘</span><b>${vcpNumber(reset.low_close,2)}</b></div><div><span>收盘回撤</span><b>${vcpNumber(reset.close_drawdown_pct,2)}%</b></div><div><span>下跌历时</span><b>${esc(reset.decline_days)} 日</b></div></div><h5>趋势重建条件</h5><div class="vcp-rebuild-checks">${vcpRebuildCheck("低点后时间",daysOk,`${checks.days_after_low??"—"}/${checks.min_days_after_low??5} 日`)}${vcpRebuildCheck("连续站上 MA60",checks.consecutive_closes_above_ma60===true,`${checks.required_consecutive_closes_above_ma60??3} 日`)}${vcpRebuildCheck("MA20 ≥ MA60",checks.ma20_above_ma60===true,checks.ma20_above_ma60===true?"满足":"等待")}${vcpRebuildCheck("MA60 斜率 ≥ 0",checks.ma60_slope_ok===true,vcpNumber(checks.ma60_slope,4))}</div><h5>重置后的候选收缩</h5><p>候选段仅用于观察；全部重建条件满足后，才允许作为新的正式 VCP 收缩。</p><div class="vcp-detail-table"><table><thead><tr><th>候选段</th><th>时间</th><th>收盘回撤</th><th>持续</th><th>段均量</th><th>确认状态</th></tr></thead><tbody>${vcpRebuildContractionRows(row)}</tbody></table></div></section>`;
 }
-renderVcpDetail=function(row){if(!row){$("vcp-detail").innerHTML="<p class='muted'>请选择一只结构标的</p>";return;}const metric=(label,value,extra="",tip="")=>`<div class="vcp-metric${extra?` ${extra}`:""}"${tip?` title="${esc(tip)}"`:""}><span>${label}</span><b>${value}</b></div>`,riskValues=Array.isArray(row.structure_risk_flags)?row.structure_risk_flags:String(row.structure_risk_flags||"").split(";"),flags=[...new Set(riskValues.filter(Boolean))].map(signalRiskLabel),contractions=Array.isArray(row.contractions)?row.contractions:[],extensions=Array.isArray(row.contraction_extensions)?row.contraction_extensions:[],standardCount=Number.isFinite(Number(row.contraction_count))?Number(row.contraction_count):contractions.length,extensionCount=extensions.length,terminalCount=extensions.filter(item=>item?.type==="TERMINAL_MICRO_CONTRACTION").length,resetCount=extensions.filter(item=>item?.type==="CONFIRMED_RESET_CONTRACTION").length,roundSummary=`${standardCount}标准+${terminalCount}末端${resetCount?`+${resetCount}重置`:""}`,roundTip=`标准收缩 ${standardCount} 轮 · 末端微收缩 ${terminalCount} 段${resetCount?` · 确认型重置 ${resetCount} 段`:""}`,extensionScore=Number(row.contraction_extension_score)||0,score=row.score_components||{},conditions=Array.isArray(row.structure_conditions)?row.structure_conditions:[],misses=Array.isArray(row.structure_misses)?row.structure_misses:[],sector=row.sector||{},sourceTone=["core","expansion","both","unknown"].includes(row.source_tone)?row.source_tone:"unknown",scoreItems=vcpStructureScoreItems(row),phaseHtml=sector.sector_phase?`${sectorPhaseTag(sector)} ${sectorHealthTag(sector)}`:sectorStateTag(sector.sector_state||"数据暂缺"),sectorBarHtml=row.sw_l2_name?`<div class="vcp-sector-inline"><div class="vcp-sec-left"><span class="vcp-sec-label">板块</span><b>${esc(row.sw_l2_name)}</b><div class="vcp-sector-tags">${phaseHtml}</div></div><div class="vcp-sec-right"><span>20日排名 <b>${sector.rank_20?`#${sector.rank_20}`:"—"}</b></span><i></i><span title="板块成分股20日中位涨跌幅 − 全A20日中位涨跌幅">20日相对强度 <b class="${cls(sector.relative_strength_20)}">${pct(sector.relative_strength_20)}</b></span></div></div>`:`<div class="vcp-sector-inline"><span class="muted">申万二级分类暂缺</span></div>`;$("vcp-detail").innerHTML=`<div class="vcp-detail-head"><div class="vcp-detail-title"><h3>${esc(row.name)}</h3><small>${esc(row.code)}</small></div><div class="signal-primary-tags">${vcpStatus(row.bloom_status)}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div></div><section class="vcp-core-deck"><div class="vcp-metrics">${metric("结构阶段",esc(row.model2_stage||"—"))}${metric("结构评分",vcpNumber(row.structure_score,0),"is-score")}${metric("收缩轮次",roundSummary,"",roundTip)}${metric("5/20量比",`${vcpNumber(row.volume_dry_up,2)}x`,"","5日均量 ÷ 20日均量（<0.80x 缩量，>1.00x 放量）")}</div>${sectorBarHtml}</section>${vcpStructureChart(row)}${vcpImpulsePanel(row)}<section class="vcp-deck-card vcp-contractions-card"><div class="vcp-deck-head"><span class="vcp-deck-title">收缩与量能</span><span class="vcp-deck-sub">${esc(row.volume_pattern||"—")} · 5/20量比 ${vcpNumber(row.volume_dry_up,2)}x</span></div><div class="vcp-contraction-summary"><div class="summary-standard"><span>标准收缩</span><b>${standardCount} 轮</b><small>决定结构轮数与阶段</small></div><div class="summary-extension"><span>扩展收缩</span><b>${extensionCount} 轮</b><small>增强结构质量${extensionScore?` · +${vcpNumber(extensionScore,0)}分`:""}</small></div></div><div class="vcp-detail-table vcp-contraction-table"><table><thead><tr><th>段类型</th><th>时间</th><th>收盘回撤</th><th>持续天数</th><th>段均量</th><th>低点收复</th><th>量价说明</th></tr></thead><tbody>${vcpContractionRows(row)}</tbody></table></div><p class="vcp-deck-footnote">按时间排列 · 段均量为该段日均成交量，低点收复为低点后反弹幅度；扩展段不计入标准轮数</p></section><section class="vcp-deck-card vcp-score-card"><div class="vcp-deck-head"><span class="vcp-deck-title">结构评分依据</span><span class="vcp-deck-score">${vcpNumber(row.structure_score,0)} 分</span></div><div class="vcp-score-grid">${scoreItems}</div><div class="vcp-score-notes">${vcpStructureScoreEvidence(row)}<p class="vcp-evidence"><b>成立证据：</b>${esc(conditions.join("；")||"—")}</p><p class="vcp-evidence muted"><b>待改善：</b>${esc(misses.join("；")||"无")}</p></div></section><section class="vcp-deck-card vcp-watch-card"><div class="vcp-deck-head"><span class="vcp-deck-title">观察与风险</span></div><div class="vcp-watch-body"><p class="vcp-watch-main">${esc(row.watch_reason||"—")}</p>${row.next_watch_point?`<p class="vcp-watch-next">${esc(row.next_watch_point)}</p>`:""}${flags.length?`<div class="vcp-flags">${flags.map(flag=>`<span>${esc(flag)}</span>`).join("")}</div>`:""}${row.llm_insight?`<div class="vcp-llm-block"><span class="vcp-deck-title">Bloom 解读</span><p class="vcp-llm-insight">${esc(row.llm_insight)}</p></div>`:""}</div></section>`;};
+renderVcpDetail=function(row){if(!row){$("vcp-detail").innerHTML="<p class='muted'>请选择一只结构标的</p>";return;}const metric=(label,value,extra="",tip="")=>`<div class="vcp-metric${extra?` ${extra}`:""}"${tip?` title="${esc(tip)}"`:""}><span>${label}</span><b>${value}</b></div>`,riskValues=Array.isArray(row.structure_risk_flags)?row.structure_risk_flags:String(row.structure_risk_flags||"").split(";"),flags=[...new Set(riskValues.filter(Boolean))].map(signalRiskLabel),contractions=Array.isArray(row.contractions)?row.contractions:[],extensions=Array.isArray(row.contraction_extensions)?row.contraction_extensions:[],standardCount=Number.isFinite(Number(row.contraction_count))?Number(row.contraction_count):contractions.length,extensionCount=extensions.length,terminalCount=extensions.filter(item=>item?.type==="TERMINAL_MICRO_CONTRACTION").length,resetCount=extensions.filter(item=>item?.type==="CONFIRMED_RESET_CONTRACTION").length,roundSummary=`${standardCount}标准+${terminalCount}末端${resetCount?`+${resetCount}重置`:""}`,roundTip=`标准收缩 ${standardCount} 轮 · 末端微收缩 ${terminalCount} 段${resetCount?` · 确认型重置 ${resetCount} 段`:""}`,extensionScore=Number(row.contraction_extension_score)||0,score=row.score_components||{},conditions=Array.isArray(row.structure_conditions)?row.structure_conditions:[],misses=Array.isArray(row.structure_misses)?row.structure_misses:[],sector=row.sector||{},sourceTone=["core","expansion","both","unknown"].includes(row.source_tone)?row.source_tone:"unknown",scoreItems=vcpStructureScoreItems(row),phaseHtml=sector.sector_phase?`${sectorPhaseTag(sector)} ${sectorHealthTag(sector)}`:sectorStateTag(sector.sector_state||"数据暂缺"),sectorBarHtml=row.sw_l2_name?`<div class="vcp-sector-inline"><div class="vcp-sec-left"><span class="vcp-sec-label">板块</span><b>${esc(row.sw_l2_name)}</b><div class="vcp-sector-tags">${phaseHtml}</div></div><div class="vcp-sec-right"><span>20日排名 <b>${sector.rank_20?`#${sector.rank_20}`:"—"}</b></span><i></i><span title="板块成分股20日中位涨跌幅 − 全A20日中位涨跌幅">20日相对强度 <b class="${cls(sector.relative_strength_20)}">${pct(sector.relative_strength_20)}</b></span></div></div>`:`<div class="vcp-sector-inline"><span class="muted">申万二级分类暂缺</span></div>`;$("vcp-detail").innerHTML=`<div class="vcp-detail-head"><div class="vcp-detail-title"><h3>${esc(row.name)}</h3>${row.code?`<button type="button" class="detail-code-copy" data-copy-code="${esc(row.code)}" title="点击复制代码" aria-label="复制股票代码 ${esc(row.code)}"><span class="detail-code-text">${esc(row.code)}</span><span class="detail-code-icon" aria-hidden="true"><svg class="icon-copy" viewBox="0 0 16 16" fill="none"><rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1.7" stroke="currentColor" stroke-width="1.35"/><path d="M3.6 10.6H3.3A1.5 1.5 0 0 1 1.8 9.1V3.3A1.5 1.5 0 0 1 3.3 1.8h5.8a1.5 1.5 0 0 1 1.5 1.5v.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><svg class="icon-check" viewBox="0 0 16 16" fill="none"><path d="M3.2 8.4 6.4 11.6 12.8 4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="detail-code-status" aria-live="polite">已复制</span></button>`:""}</div><div class="signal-primary-tags">${vcpStatus(row.bloom_status)}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div></div><section class="vcp-core-deck"><div class="vcp-metrics">${metric("结构阶段",esc(row.model2_stage||"—"))}${metric("结构评分",vcpNumber(row.structure_score,0),"is-score")}${metric("收缩轮次",roundSummary,"",roundTip)}${metric("5/20量比",`${vcpNumber(row.volume_dry_up,2)}x`,"","5日均量 ÷ 20日均量（<0.80x 缩量，>1.00x 放量）")}</div>${sectorBarHtml}</section>${vcpStructureChart(row)}${vcpImpulsePanel(row)}<section class="vcp-deck-card vcp-contractions-card"><div class="vcp-deck-head"><span class="vcp-deck-title">收缩与量能</span><span class="vcp-deck-sub">${esc(row.volume_pattern||"—")} · 5/20量比 ${vcpNumber(row.volume_dry_up,2)}x</span></div><div class="vcp-contraction-summary"><div class="summary-standard"><span>标准收缩</span><b>${standardCount} 轮</b><small>决定结构轮数与阶段</small></div><div class="summary-extension"><span>扩展收缩</span><b>${extensionCount} 轮</b><small>增强结构质量${extensionScore?` · +${vcpNumber(extensionScore,0)}分`:""}</small></div></div><div class="vcp-detail-table vcp-contraction-table"><table><thead><tr><th>段类型</th><th>时间</th><th>收盘回撤</th><th>持续天数</th><th>段均量</th><th>低点收复</th><th>量价说明</th></tr></thead><tbody>${vcpContractionRows(row)}</tbody></table></div><p class="vcp-deck-footnote">按时间排列 · 段均量为该段日均成交量，低点收复为低点后反弹幅度；扩展段不计入标准轮数</p></section><section class="vcp-deck-card vcp-score-card"><div class="vcp-deck-head"><span class="vcp-deck-title">结构评分依据</span><span class="vcp-deck-score">${vcpNumber(row.structure_score,0)} 分</span></div><div class="vcp-score-grid">${scoreItems}</div><div class="vcp-score-notes">${vcpStructureScoreEvidence(row)}<p class="vcp-evidence"><b>成立证据：</b>${esc(conditions.join("；")||"—")}</p><p class="vcp-evidence muted"><b>待改善：</b>${esc(misses.join("；")||"无")}</p></div></section><section class="vcp-deck-card vcp-watch-card"><div class="vcp-deck-head"><span class="vcp-deck-title">观察与风险</span></div><div class="vcp-watch-body"><p class="vcp-watch-main">${esc(row.watch_reason||"—")}</p>${row.next_watch_point?`<p class="vcp-watch-next">${esc(row.next_watch_point)}</p>`:""}${flags.length?`<div class="vcp-flags">${flags.map(flag=>`<span>${esc(flag)}</span>`).join("")}</div>`:""}${row.llm_insight?`<div class="vcp-llm-block"><span class="vcp-deck-title">Bloom 解读</span><p class="vcp-llm-insight">${esc(row.llm_insight)}</p></div>`:""}</div></section>`;};
 const renderVcpDetailWithSummary = renderVcpDetail;
 renderVcpDetail = function (row) {
   renderVcpDetailWithSummary(row);
@@ -557,8 +729,12 @@ renderVcp = function () {
     tableEl.querySelector("tbody tr.selected")?.classList.remove("selected");
     tr.classList.add("selected");
     vcpSelectedCode=tr.dataset.code;
+    const detailEl=$("vcp-detail");
+    if(detailEl)detailEl.scrollTop=0;
     renderVcpDetail(vcpContext._candidateByCode?.get(vcpSelectedCode));
   };
+  const vcpDetailEl=$("vcp-detail");
+  if(vcpDetailEl)vcpDetailEl.scrollTop=0;
   renderVcpDetail(vcpContext._candidateByCode?.get(vcpSelectedCode));
   $("vcp-meta").textContent = "";
 };
@@ -987,10 +1163,17 @@ function renderSectors() {
 }
 function loadContext(date) { return loadScriptContext("QUANT_DASHBOARD_MARKET_CONTEXTS", date, `data/${monthPath(date)}/market_context_${date}.js`, `无法加载 ${date} 的市场数据`); }
 async function load(date){try{const loaded=await loadContext(date);if(activeModule!=="market"||$("date-select").value!==date)return;if(!loaded)throw new Error(`缺少 ${date} 的市场数据`);$("load-error").classList.add("hidden");if(context===loaded&&marketRenderedContext===loaded)return;context=loaded;renderState();renderDailyMainline();renderIndexes();renderSectors();marketRenderedContext=loaded;}catch(error){if(activeModule!=="market"||$("date-select").value!==date)return;marketRenderedContext=null;const n=$("load-error");n.textContent=error.message;n.classList.remove("hidden");}}
-function main(){const params=new URLSearchParams(window.location.search),urlMod=params.get("module"),urlDate=params.get("date");if(urlMod&&MODULES[urlMod])activeModule=urlMod;const data=window.QUANT_DASHBOARD_INDEX?.market;if(!data?.latest){const n=$("load-error");n.textContent="尚未生成市场展示数据，请先运行市场模块。";n.classList.remove("hidden");return;}const s=$("date-select");s.innerHTML=data.available.slice().sort().reverse().map((v)=>`<option value="${v}">${v}</option>`).join("");s.value=urlDate&&data.available.includes(urlDate)?urlDate:data.latest;s.onchange=()=>applyDate(s.value);$("date-prev").onclick=()=>stepDate(-1);$("date-next").onclick=()=>stepDate(1);$("date-picker-toggle").onclick=(ev)=>{ev.stopPropagation();const panel=$("date-picker-panel"),hidden=panel.classList.toggle("hidden");$("date-picker-toggle").setAttribute("aria-expanded",String(!hidden));if(!hidden){calendarMonth=`20${s.value.slice(0,4)}`;renderCalendar();}};document.addEventListener("click",(ev)=>{const ctrl=$("date-control");if(ctrl&&!ctrl.contains(ev.target))closeDatePicker();});document.addEventListener("keydown",(ev)=>{if(ev.key==="Escape")closeDatePicker({ restoreFocus: true });});$("state-help-toggle").onclick=()=>{const rules=$("state-rules"), open=rules.classList.toggle("hidden"); $("state-help-toggle").setAttribute("aria-expanded", String(!open));};renderCalendar();applyDate(s.value);renderModuleNav();renderModule();}main();
+function main(){const params=new URLSearchParams(window.location.search),urlMod=params.get("module"),urlDate=params.get("date");if(urlMod&&MODULES[urlMod])activeModule=urlMod;const data=window.QUANT_DASHBOARD_INDEX?.market;if(!data?.latest){const n=$("load-error");n.textContent="尚未生成市场展示数据，请先运行市场模块。";n.classList.remove("hidden");return;}const s=$("date-select");s.innerHTML=data.available.slice().sort().reverse().map((v)=>`<option value="${v}">${v}</option>`).join("");s.value=urlDate&&data.available.includes(urlDate)?urlDate:data.latest;s.onchange=()=>applyDate(s.value);$("date-prev").onclick=()=>stepDate(-1);$("date-next").onclick=()=>stepDate(1);$("date-picker-toggle").onclick=(ev)=>{ev.stopPropagation();const panel=$("date-picker-panel"),hidden=panel.classList.toggle("hidden");$("date-picker-toggle").setAttribute("aria-expanded",String(!hidden));if(!hidden){calendarMonth=`20${s.value.slice(0,4)}`;renderCalendar();}};document.addEventListener("click",(ev)=>{const copyBtn=ev.target.closest?.(".detail-code-copy[data-copy-code]");if(copyBtn){ev.stopPropagation();triggerCodeCopy(copyBtn);return;}const ctrl=$("date-control");if(ctrl&&!ctrl.contains(ev.target))closeDatePicker();});document.addEventListener("keydown",(ev)=>{if(ev.key==="Escape")closeDatePicker({ restoreFocus: true });});$("state-help-toggle").onclick=()=>{const rules=$("state-rules"), open=rules.classList.toggle("hidden"); $("state-help-toggle").setAttribute("aria-expanded", String(!open));};initSplitPaneScrollDocking();renderCalendar();applyDate(s.value);renderModuleNav();renderModule();}main();
 
 function signalTypeLabel(value) {
-  return {PULLBACK_BUY:"回踩买点",BREAKOUT_BUY:"突破买点",RETEST_BUY:"回踩确认"}[value] || value || "—";
+  return {
+    ACCUMULATION: "蓄力窗口",
+    BREAKOUT: "突破中",
+    RETEST: "回踩窗口",
+    PULLBACK_BUY: "回踩买点",
+    BREAKOUT_BUY: "突破买点",
+    RETEST_BUY: "回踩确认",
+  }[value] || value || "—";
 }
 async function loadSignals(date) {
   try {
@@ -1009,7 +1192,7 @@ async function loadSignals(date) {
     $("signals-detail").innerHTML = `<p class="muted">${esc(error.message)}</p>`;
   }
 }
-const signalRowKey = (row) => `${row.code}|${row.signal_kind}|${row.setup_signal}`;
+const signalRowKey = (row) => row?.schema_version === "signal_window_v1" || ["ACCUMULATION", "BREAKOUT", "RETEST"].includes(row?.signal_type) ? `${row.code}|${row.signal_type}` : `${row.code}|${row.signal_kind}|${row.setup_signal}`;
 function signalPlanText(row) {
   const plan=row.plan_inputs||{}, price=(value)=>vcpNumber(value,2), volume=(value)=>vcpVolume(value);
   if(row.signal_kind==="PLAN") return `${esc(row.plan_reason||"次日买点计划")}：普通触发价 ${price(row.trigger_price_low)}–${price(row.trigger_price_high)}，触发量 ${esc(row.plan_volume_text||"—")}；A级区间 ${price(row.ideal_price_low)}–${price(row.ideal_price_high)}，A级量 ${esc(row.ideal_volume_text||"—")}；失效价 ${price(row.invalid_price)}。`;
@@ -1028,6 +1211,8 @@ function renderSignals(){
   if(!filtered.some(row=>signalRowKey(row)===signalsSelectedCode))signalsSelectedCode=filtered[0]&&signalRowKey(filtered[0]);
   $("signals-table").innerHTML=`<thead><tr><th>标的</th><th>类型</th><th>买点</th><th>质量</th><th>建议仓位</th><th>买点分</th><th>风险</th></tr></thead><tbody>${filtered.map(row=>`<tr class="vcp-table-row ${signalRowKey(row)===signalsSelectedCode?"selected":""}" data-key="${esc(signalRowKey(row))}"><td><b>${esc(row.name)}</b><br><span class="vcp-list-note">${esc(row.code)}</span></td><td>${esc(row.signal_kind)}</td><td>${esc(signalTypeLabel(row.setup_signal))}</td><td>${esc(row.setup_quality||"—")}</td><td>${esc(row.suggested_position||"—")}</td><td>${vcpNumber(row.setup_score,0)}</td><td>${esc((row.setup_risk_flags||[]).join(" · ")||"—")}</td></tr>`).join("")||"<tr><td colspan='7' class='muted'>该筛选条件下没有买点记录</td></tr>"}</tbody>`;
   $("signals-table").querySelectorAll("[data-key]").forEach(row=>row.onclick=()=>{signalsSelectedCode=row.dataset.key;renderSignals();});
+  const sigDetailEl=$("signals-detail");
+  if(sigDetailEl)sigDetailEl.scrollTop=0;
   renderSignalDetail(filtered.find(row=>signalRowKey(row)===signalsSelectedCode));
 }
 function renderSignalDetail(row){
@@ -1065,9 +1250,47 @@ function signalScoreCell(row) {
 function signalGradeLabel(row) {
   return row.setup_quality || "—";
 }
+function isSignalWindowContext(ctx) {
+  return ctx?.meta?.schema_version === "signal_window_v1" || (ctx?.signals || []).some((row) => row?.schema_version === "signal_window_v1" || ["ACCUMULATION", "BREAKOUT", "RETEST"].includes(row?.signal_type));
+}
 function renderSignals(){
-  const summary=signalsContext.summary||{},rows=signalsContext.signals||[],filtered=signalsFilter==="ALL"?rows:rows.filter(row=>row.signal_kind===signalsFilter);
+  const summary=signalsContext.summary||{},rows=signalsContext.signals||[];
   $("signals-meta").textContent="";
+  if(isSignalWindowContext(signalsContext)){
+    const validFilters=new Set(["ALL","ACCUMULATION","BREAKOUT","RETEST"]);
+    if(!validFilters.has(signalsFilter))signalsFilter="ALL";
+    const filtered=signalsFilter==="ALL"?rows:rows.filter(row=>row.signal_type===signalsFilter);
+    const kpis=[["蓄力窗口",summary.accumulation||0,"is-accum"],["突破中",summary.breakout||0,"is-focus"],["回踩窗口",summary.retest||0,"is-retest"],["跟踪总数",summary.total||rows.length,""]];
+    $("signals-summary").innerHTML=kpis.map(([label,value,clsName])=>`<div class="${clsName}${Number(value)===0?" is-zero":""}"><span>${label}</span><b>${value}</b></div>`).join("");
+    $("signals-filters").innerHTML=[["ALL","全部"],["ACCUMULATION","蓄力窗口"],["BREAKOUT","突破中"],["RETEST","回踩窗口"]].map(([key,label])=>`<button class="${key===signalsFilter?"active":""}" data-kind="${key}">${label}</button>`).join("");
+    $("signals-filters").querySelectorAll("button").forEach(button=>button.onclick=()=>{signalsFilter=button.dataset.kind;renderSignals();});
+    $("signals-note").innerHTML=`<b>${filtered.length}</b> / ${rows.length} 只`;
+    if(!filtered.some(row=>signalRowKey(row)===signalsSelectedCode))signalsSelectedCode=filtered[0]&&signalRowKey(filtered[0]);
+    const sigPill=(row)=>{
+      const t=row.signal_type;
+      const clsName=t==="BREAKOUT"?"is-breakout":t==="RETEST"?"is-retest":"is-accum";
+      const label=t==="BREAKOUT"?"突破中":t==="RETEST"?"回踩窗口":"蓄力窗口";
+      const sub=t==="BREAKOUT"?`第${row.window_days||1}日${row.limit_up_exempt?" · 封板":""}`:`第${row.window_days||1}日`;
+      return `<div class="sig-type-cell"><span class="sig-win-pill ${clsName}">${label}</span><small class="vcp-list-note">${esc(sub)}</small></div>`;
+    };
+    const winCell=(row)=>{
+      const range=row.window_low!=null&&row.window_high!=null?`${vcpNumber(row.window_low,2)}–${vcpNumber(row.window_high,2)}`:"—";
+      const sub=row.signal_type==="BREAKOUT"?`高点 ${vcpNumber(row.breakout_peak,2)}`:row.signal_type==="RETEST"?`保留 ${vcpNumber(row.retention_pct,0)}%`:`距Pivot ${row.distance_pivot_pct!=null?`${Number(row.distance_pivot_pct)>0?"+":""}${Number(row.distance_pivot_pct).toFixed(1)}%`:"—"}`;
+      return `<div class="sig-win-cell"><b>${range}</b><small class="vcp-list-note">${esc(sub)}</small></div>`;
+    };
+    const structCell=(row)=>{
+      const s=Number(row.structure_score);
+      const sCls=Number.isFinite(s)?(s>=75?"is-high":s>=65?"is-mid":""):"";
+      return `<b class="${sCls}">${vcpNumber(row.structure_score,0)}</b>`;
+    };
+    $("signals-table").innerHTML=`<thead><tr><th class="sig-col-symbol">标的</th><th class="sig-col-kind">信号</th><th class="sig-col-window">观察窗口</th><th class="sig-col-score">结构分</th></tr></thead><tbody>${filtered.map(row=>`<tr class="vcp-table-row ${signalRowKey(row)===signalsSelectedCode?"selected":""}" data-key="${esc(signalRowKey(row))}"><td class="sig-col-symbol"><div class="vcp-symbol"><b>${esc(row.name)}</b><span class="vcp-list-note">${esc(row.code)}</span></div></td><td class="sig-col-kind">${sigPill(row)}</td><td class="sig-col-window">${winCell(row)}</td><td class="sig-col-score">${structCell(row)}</td></tr>`).join("")||"<tr><td colspan='4' class='muted'>当前筛选下暂无处于窗口或突破中的标的</td></tr>"}</tbody>`;
+    $("signals-table").querySelectorAll("[data-key]").forEach(row=>row.onclick=()=>{signalsSelectedCode=row.dataset.key;renderSignals();});
+    const sigDetailEl=$("signals-detail");
+    if(sigDetailEl)sigDetailEl.scrollTop=0;
+    renderSignalDetail(filtered.find(row=>signalRowKey(row)===signalsSelectedCode));
+    return;
+  }
+  const filtered=signalsFilter==="ALL"?rows:rows.filter(row=>row.signal_kind===signalsFilter);
   const kpis=[["当日买点",summary.triggered||0,"is-focus"],["次日计划",summary.planned||0,""],["全部记录",summary.total||0,""]];
   $("signals-summary").innerHTML=kpis.map(([label,value,clsName])=>`<div class="${clsName}${Number(value)===0?" is-zero":""}"><span>${label}</span><b>${value}</b></div>`).join("");
   $("signals-filters").innerHTML=[["ALL","全部"],["TRIGGERED","当日买点"],["PLAN","次日计划"]].map(([key,label])=>`<button class="${key===signalsFilter?"active":""}" data-kind="${key}">${label}</button>`).join("");
@@ -1078,17 +1301,150 @@ function renderSignals(){
   const gradePill=(row)=>{const g=String(row.setup_quality||"").toUpperCase();const clsName=g==="A"?"grade-a":g==="B"?"grade-b":g==="C"?"grade-c":"grade-other";return `<span class="sig-grade-badge ${clsName}">${esc(row.setup_quality||"—")}</span>`;};
   $("signals-table").innerHTML=`<thead><tr><th class="sig-col-symbol">标的</th><th class="sig-col-kind">性质</th><th class="sig-col-setup">买点</th><th class="sig-col-grade">等级</th><th class="sig-col-score">评分</th></tr></thead><tbody>${filtered.map(row=>`<tr class="vcp-table-row ${signalRowKey(row)===signalsSelectedCode?"selected":""}" data-key="${esc(signalRowKey(row))}"><td class="sig-col-symbol"><div class="vcp-symbol"><b>${esc(row.name)}</b><span class="vcp-list-note">${esc(row.code)}</span></div></td><td class="sig-col-kind">${kindPill(row)}</td><td class="sig-col-setup">${esc(signalTypeLabel(row.setup_signal))}</td><td class="sig-col-grade">${gradePill(row)}</td><td class="sig-col-score">${signalScoreCell(row)}</td></tr>`).join("")||"<tr><td colspan='5' class='muted'>该筛选条件下没有买点记录</td></tr>"}</tbody>`;
   $("signals-table").querySelectorAll("[data-key]").forEach(row=>row.onclick=()=>{signalsSelectedCode=row.dataset.key;renderSignals();});
+  const sigDetailEl=$("signals-detail");
+  if(sigDetailEl)sigDetailEl.scrollTop=0;
   renderSignalDetail(filtered.find(row=>signalRowKey(row)===signalsSelectedCode));
 }
 function renderSignalDetail(row){
-  if(!row){$("signals-detail").innerHTML="<p class='muted'>请选择一条买点记录</p>";return;}
+  if(!row){$("signals-detail").innerHTML="<p class='muted'>请选择一只信号标的</p>";return;}
   const num=(v)=>{const n=Number(v);return v==null||v===""||!Number.isFinite(n)||n<=0?null:n;};
-  const metric=(label,value,extra="")=>`<div class="vcp-metric${extra?` ${extra}`:""}"><span>${label}</span><b>${value}</b></div>`,reasons=(row.setup_reasons||[]).filter(Boolean),flags=signalRiskFlags(row),actual=row.signal_kind==="TRIGGERED",components=row.setup_score_components||{},base=Number(components.structure_base??row.setup_structure_base??0),typeScore=Number(components.action_type_base??({PULLBACK_BUY:6,BREAKOUT_BUY:10,RETEST_BUY:15}[row.setup_signal]||0)),pattern=Number(row.setup_pattern_score)||0,quality=Number(components.action_quality_score??Math.max(0,pattern-typeScore)),risk=Number(components.risk_adjust??(actual?(Number(row.setup_score)||0)-base-pattern:0));
+  const signedPct=(v,d=1)=>{const n=Number(v);return v==null||v===""||!Number.isFinite(n)?"—":`${n>0?"+":""}${n.toFixed(d)}%`;};
+  const metric=(label,value,extra="")=>`<div class="vcp-metric${extra?` ${extra}`:""}"><span>${label}</span><b>${value}</b></div>`;
+  const market = signalsContext.market_notice || {};
+  const marketTone = ["supportive", "selective", "caution", "blocked"].includes(market.tone) ? market.tone : "caution";
+  const sourceTone=["core","expansion","both","unknown"].includes(row.source_tone)?row.source_tone:"unknown";
+  const financialTone=["verified","risk","unverified"].includes(row.financial_tone)?row.financial_tone:"unverified";
+  const financialTags=Array.isArray(row.financial_tags)&&row.financial_tags.length?row.financial_tags:["财务未查询"];
+  const financialTitle=[row.financial_report_period,row.financial_source].filter(Boolean).join(" · ")||"尚无可用财务快照";
+  const group=(label,content,className="")=>`<div class="signal-tag-group ${className}"><span class="signal-tag-label">${label}</span><div class="signal-tag-values">${content}</div></div>`;
+  const marketHtml=`<span class="market-status-pill market-${marketTone}" title="${esc((market.risk_tags||[]).join(" · ")||"同日市场环境")}">${esc(market.label||"市场状态待确认")} · ${esc(market.tag||"环境待确认")}</span>`;
+  const sectorStatus=row.sector_data_status||"READY",sectorStage=sectorStatus==="BUILDING"||sectorStatus==="BACKFILL"?"building":{"主线":"mainline","转强":"emerging","退潮":"fading","NONE":"watch"}[row.sector_phase]||"unknown";
+  const sectorPhaseText=sectorStatus==="BUILDING"?"数据积累":sectorStatus==="BACKFILL"?"回填数据":row.sector_phase==="NONE"?"观察":row.sector_phase||row.sector_state||"状态待确认";
+  const sectorLabel=row.sector_phase?[row.sector_name||"板块待确认",sectorPhaseText,sectorHealthText(row)].join(" · "):[row.sector_name||"板块待确认",row.sector_state||"状态待确认"].join(" · ");
+  const sectorTitle=!row.sector_phase?"板块状态":row.sector_health==="数据不足"?"阶段趋势数据不足":`阶段趋势 ${sectorHealthLevelText(row)}；加权方向分 ${vcpNumber(row.sector_health_score,2)}`;
+  const sectorHtml=`<span class="sector-status-pill sector-stage-${sectorStage}" title="${esc(sectorTitle)}">${esc(sectorLabel)}</span>`;
+  const financialHtml=financialTags.map(tag=>`<span class="signal-financial-pill financial-${financialTone}" title="${esc(financialTitle)}">${esc(tag)}</span>`).join("");
+  const flags=signalRiskFlags(row);
+  const technicalHtml=flags.map(flag=>`<span class="signal-technical-pill">${esc(signalRiskLabel(flag))}</span>`).join("");
+  const capital=row.capital_support||{};
+  const capitalHtml=`<div class="sig-cap-split"><div class="sig-cap-col"><div class="sig-cap-head"><span>主力资金动向</span>${capitalState(capital.main_order_state,"main")}</div><div class="sig-cap-metrics"><div><span>最新主力净流入率</span><b>${capitalPct(capital.main_net_inflow_ratio)}</b></div><div><span>近3日主力流入天数</span><b>${capital.main_observation_days_3d?`${capital.main_positive_days_3d}/${capital.main_observation_days_3d}日`:"—"}</b></div></div><p class="sig-cap-date">数据日期 ${esc(capital.main_data_date||"待补")}</p></div><div class="sig-cap-col"><div class="sig-cap-head"><span>融资杠杆动向</span>${capitalState(capital.margin_state,"margin")}</div><div class="sig-cap-metrics"><div><span>近5日融资余额变化</span><b>${capitalPct(capital.financing_balance_change)}</b></div><div><span>最新融资净买入额</span><b>${capitalAmount(capital.financing_net_buy)}</b></div></div><p class="sig-cap-date">数据日期 ${esc(capital.margin_data_date||"待补")}</p></div></div>`;
+  const codeCopyHtml=row.code?`<button type="button" class="detail-code-copy" data-copy-code="${esc(row.code)}" title="点击复制代码" aria-label="复制股票代码 ${esc(row.code)}"><span class="detail-code-text">${esc(row.code)}</span><span class="detail-code-icon" aria-hidden="true"><svg class="icon-copy" viewBox="0 0 16 16" fill="none"><rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1.7" stroke="currentColor" stroke-width="1.35"/><path d="M3.6 10.6H3.3A1.5 1.5 0 0 1 1.8 9.1V3.3A1.5 1.5 0 0 1 3.3 1.8h5.8a1.5 1.5 0 0 1 1.5 1.5v.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><svg class="icon-check" viewBox="0 0 16 16" fill="none"><path d="M3.2 8.4 6.4 11.6 12.8 4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="detail-code-status" aria-live="polite">已复制</span></button>`:"";
+
+  if(row.schema_version==="signal_window_v1"||["ACCUMULATION","BREAKOUT","RETEST"].includes(row.signal_type)){
+    const sigType=row.signal_type||"ACCUMULATION";
+    const statusCls=sigType==="BREAKOUT"?"status-triggered":sigType==="RETEST"?"status-retest":"status-accum";
+    const statusTxt=sigType==="BREAKOUT"?`突破中 · 连续第 ${row.window_days||1} 日`:sigType==="RETEST"?`回踩窗口 · 第 ${row.window_days||1} 日`:`蓄力窗口 · 第 ${row.window_days||1} 日`;
+    const closeP=num(row.close),pivotP=num(row.structure_pivot||row.pivot_price),invP=num(row.structure_invalid_price||row.invalid_price);
+    const winLo=num(row.window_low),winHi=num(row.window_high),peakP=num(row.breakout_peak);
+    const winTitle=sigType==="BREAKOUT"?"实时滚动回踩参考窗口":sigType==="RETEST"?"突破回踩承接窗口":"蓄力观察窗口";
+    const winSub=sigType==="BREAKOUT"?`高点 ${vcpNumber(peakP,2)}（${signedPct(row.breakout_gain_pct,1)}）· 随新高滚动上移`:sigType==="RETEST"?`第 ${row.window_days||1} 日 · 突破成果保留 ${vcpNumber(row.retention_pct,0)}%`:`第 ${row.window_days||1} 日 · 位于窗口 ${vcpNumber(row.window_position_pct,0)}%`;
+    const ladderMeta=sigType==="RETEST"?`突破成果保留 ${vcpNumber(row.retention_pct,0)}% · 距失效位 ${signedPct(row.distance_invalid_pct,1)}`:`距固定失效位 ${signedPct(row.distance_invalid_pct,1)} · 距Pivot ${signedPct(row.distance_pivot_pct,1)}`;
+
+    const buildWindowLadder=()=>{
+      const pts=[closeP,pivotP,invP,winLo,winHi,peakP].filter(v=>v!=null);
+      if(pts.length<2||closeP==null)return "";
+      const minP=Math.min(...pts),maxP=Math.max(...pts),span=Math.max(maxP-minP,closeP*0.06);
+      const lo=minP-span*0.14,hi=maxP+span*0.14,W=700,H=98,padL=34,padR=34,railY=50,railW=W-padL-padR;
+      const xOf=(p)=>padL+((p-lo)/(hi-lo||1))*railW;
+      const zones=[];
+      if(invP!=null){
+        const ix=xOf(invP);
+        zones.push(`<rect class="sig-ld-danger" x="${padL}" y="${railY-5}" width="${Math.max(0,ix-padL).toFixed(1)}" height="10" rx="3"/>`);
+      }
+      if(winLo!=null&&winHi!=null&&winHi>winLo){
+        const x1=xOf(winLo),x2=xOf(winHi);
+        const zoneCls=sigType==="BREAKOUT"?"sig-ld-win-ref":sigType==="RETEST"?"sig-ld-win-retest":"sig-ld-win-accum";
+        zones.push(`<rect class="${zoneCls}" x="${x1.toFixed(1)}" y="${railY-8}" width="${Math.max(6,x2-x1).toFixed(1)}" height="16" rx="4"/>`);
+      }
+      if(sigType==="BREAKOUT"&&pivotP!=null&&peakP!=null&&peakP>pivotP){
+        const x1=xOf(pivotP),x2=xOf(peakP);
+        zones.push(`<rect class="sig-ld-win-breakout" x="${x1.toFixed(1)}" y="${railY-4}" width="${Math.max(5,x2-x1).toFixed(1)}" height="8" rx="3"/>`);
+      }
+      const markers=[];
+      if(invP!=null)markers.push({p:invP,x:xOf(invP),cls:"mk-inv",side:"bot",txt:`失效 ${invP.toFixed(2)}`});
+      if(winLo!=null&&(invP==null||Math.abs(winLo-invP)/closeP>=0.004)){
+        markers.push({p:winLo,x:xOf(winLo),cls:"mk-win",side:"bot",txt:`${sigType==="BREAKOUT"?"参考下沿":"窗口下沿"} ${winLo.toFixed(2)}`});
+      }
+      if(pivotP!=null)markers.push({p:pivotP,x:xOf(pivotP),cls:"mk-pivot",side:sigType==="ACCUMULATION"?"top":"bot",txt:`Pivot ${pivotP.toFixed(2)}`});
+      if(peakP!=null&&sigType!=="ACCUMULATION")markers.push({p:peakP,x:xOf(peakP),cls:"mk-peak",side:"top",txt:`突破高点 ${peakP.toFixed(2)}`});
+      markers.push({p:closeP,x:xOf(closeP),cls:"mk-close",side:"top",txt:`现价 ${closeP.toFixed(2)}`,isClose:true});
+      const layoutSide=(list,minGap)=>{
+        const sorted=list.slice().sort((a,b)=>a.x-b.x);
+        sorted.forEach(m=>{m.lx=Math.max(padL+36,Math.min(W-padR-36,m.x));});
+        for(let i=1;i<sorted.length;i++){if(sorted[i].lx-sorted[i-1].lx<minGap)sorted[i].lx=sorted[i-1].lx+minGap;}
+        for(let i=sorted.length-1;i>=1;i--){if(sorted[i].lx>W-padR-30)sorted[i].lx=W-padR-30;if(sorted[i].lx-sorted[i-1].lx<minGap)sorted[i-1].lx=sorted[i].lx-minGap;}
+      };
+      layoutSide(markers.filter(m=>m.side==="top"),92);
+      layoutSide(markers.filter(m=>m.side==="bot"),92);
+      const mkSvg=markers.map(m=>{
+        const yLbl=m.side==="top"?20:85;
+        const yStem=m.side==="top"?railY-14:railY+14;
+        const guide=Math.abs(m.lx-m.x)>2?`<path class="sig-ld-stem ${m.cls}" d="M${m.x.toFixed(1)},${(m.side==="top"?railY-5:railY+5)} L${m.x.toFixed(1)},${yStem} L${m.lx.toFixed(1)},${(m.side==="top"?yLbl+5:yLbl-10)}"/>`:`<line class="sig-ld-stem ${m.cls}" x1="${m.x.toFixed(1)}" y1="${(m.side==="top"?railY-5:railY+5)}" x2="${m.x.toFixed(1)}" y2="${(m.side==="top"?yLbl+5:yLbl-10)}"/>`;
+        if(m.isClose){
+          const pw=74,ph=18,px=m.lx-pw/2,py=yLbl-13;
+          return `${guide}<circle class="sig-ld-halo" cx="${m.x.toFixed(1)}" cy="${railY}" r="8"/><circle class="sig-ld-close" cx="${m.x.toFixed(1)}" cy="${railY}" r="4"/><g class="sig-ld-pill"><rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pw}" height="${ph}" rx="4"/><text x="${m.lx.toFixed(1)}" y="${(yLbl-1).toFixed(1)}" text-anchor="middle">${esc(m.txt)}</text></g>`;
+        }
+        return `${guide}<circle class="sig-ld-dot ${m.cls}" cx="${m.x.toFixed(1)}" cy="${railY}" r="3.2"/><text class="sig-ld-lbl ${m.cls}" x="${m.lx.toFixed(1)}" y="${yLbl}" text-anchor="middle">${esc(m.txt)}</text>`;
+      }).join("");
+      const winLegend=sigType==="BREAKOUT"?'<span><i class="lg-breakout"></i>突破推进</span><span><i class="lg-win-ref"></i>滚动回踩参考</span>':sigType==="RETEST"?'<span><i class="lg-win-retest"></i>回踩承接窗口</span>':'<span><i class="lg-win-accum"></i>蓄力观察窗口</span>';
+      return `<div class="sig-ladder-wrap"><div class="sig-ld-legend">${winLegend}<span><i class="lg-inv"></i>结构失效区</span></div><svg class="sig-ladder-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="双锚点与观察窗口标尺"><rect class="sig-ld-track" x="${padL}" y="${railY-2}" width="${railW}" height="4" rx="2"/>${zones.join("")}${mkSvg}</svg></div>`;
+    };
+
+    const vcr=row.volatility_contraction_ratio;
+    const vcrText=vcr!=null?`${Number(vcr).toFixed(2)}x${Number(vcr)<=0.85?" 收窄":""}`:"—";
+    const volMetricLabel=sigType==="RETEST"?"回踩/突破均量":sigType==="BREAKOUT"?"突破波段量比":"5/20量比 / 当日量比";
+    const volMetricVal=sigType==="RETEST"?(row.retest_volume_ratio!=null?`${(Number(row.retest_volume_ratio)*100).toFixed(0)}%`:"—"):sigType==="BREAKOUT"?(row.limit_up_exempt?"封板豁免":row.wave_volume_ratio!=null?`${vcpNumber(row.wave_volume_ratio,2)}x`:"—"):`${vcpNumber(row.volume_dry_up,2)}x / ${vcpNumber(row.vol_ratio,2)}x`;
+    const factsTitle=sigType==="BREAKOUT"?"突破状态特征":sigType==="RETEST"?"回踩承接特征":"蓄力状态特征";
+    const factItems=Array.isArray(row.signal_facts)?row.signal_facts:(Array.isArray(row.quality_components)?row.quality_components.map(c=>({label:c.label,value:`${vcpNumber(c.score,1)}/${vcpNumber(c.max,0)}`,detail:c.detail,tone:"neutral"})):[]);
+    const factCards=factItems.map(item=>`<div class="sig-fact-card${item.tone==="good"?" is-good":""}"><div class="sig-fact-top"><span>${esc(item.label)}</span><b>${esc(item.value||"—")}</b></div><p>${esc(item.detail||"—")}</p></div>`).join("");
+    const evidenceHtml=(Array.isArray(row.signal_evidence)?row.signal_evidence:[]).map(line=>`<li>${esc(line)}</li>`).join("");
+    const envRange=row.environment_summary?`<span class="sig-env-ref">${esc(row.environment_summary)}</span>`:"";
+
+    $("signals-detail").innerHTML=`
+      <div class="vcp-detail-head">
+        <div class="vcp-detail-title"><h3>${esc(row.name)}</h3>${codeCopyHtml}</div>
+        <div class="signal-primary-tags"><span class="status-pill ${statusCls}">${esc(statusTxt)}</span>${row.limit_up_exempt?'<span class="sig-exempt-pill">封板缩量豁免</span>':""}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div>
+      </div>
+      <section class="vcp-deck-card sig-window-deck">
+        <div class="vcp-deck-head"><span class="vcp-deck-title">固定双锚点与观察窗口</span><span class="vcp-deck-sub">${esc(ladderMeta)}</span></div>
+        <div class="sig-anchor-strip">
+          <div class="sig-anchor-box is-invalid"><span>结构失效位 · 固定</span><b>${vcpNumber(invP,2)}</b><small>距现价 ${signedPct(row.distance_invalid_pct,1)} · 收盘跌破失效</small></div>
+          <div class="sig-anchor-box is-pivot"><span>结构突破位 · Pivot</span><b>${vcpNumber(pivotP,2)}</b><small>距现价 ${signedPct(row.distance_pivot_pct,1)} · 整轮固定上沿</small></div>
+          <div class="sig-anchor-box is-window tone-${sigType.toLowerCase()}"><span>${esc(winTitle)}</span><b>${winLo!=null&&winHi!=null?`${winLo.toFixed(2)} – ${winHi.toFixed(2)}`:"—"}</b><small>${esc(winSub)}</small></div>
+        </div>
+        ${buildWindowLadder()}
+        <div class="sig-win-metrics">
+          ${metric("当前收盘",vcpNumber(row.close,2))}
+          ${metric("MA20 / MA60",`${vcpNumber(row.MA20,2)} / ${vcpNumber(row.MA60,2)}`)}
+          ${metric(volMetricLabel,volMetricVal)}
+          ${metric("近3日波动 / ATR14",vcrText,vcr!=null&&Number(vcr)<=0.85?"is-tight":"")}
+          ${metric("结构阶段 / 轮次",`${esc(row.model2_stage||"—")} · ${row.contraction_count||0}段`)}
+          ${metric("VCP 结构分",`${vcpNumber(row.structure_score,0)} 分`,"is-pivot")}
+        </div>
+        <p class="sig-window-footnote">${esc(row.window_rule_note||"")}</p>
+      </section>
+      <section class="vcp-deck-card sig-quality-deck">
+        <div class="vcp-deck-head"><span class="vcp-deck-title">${factsTitle}</span><span class="vcp-deck-sub">客观量价与波动事实 · 按结构分排序</span></div>
+        <div class="sig-fact-grid">${factCards||"<p class='muted'>暂无状态特征</p>"}</div>
+        ${evidenceHtml?`<ul class="sig-evidence-list">${evidenceHtml}</ul>`:""}
+      </section>
+      <section class="vcp-deck-card sig-env-deck">
+        <div class="vcp-deck-head"><span class="vcp-deck-title">环境与风险背景</span>${envRange}</div>
+        <div class="signal-detail-tags">${group("市场板块",marketHtml+sectorHtml)}${group("财务提示",financialHtml)}${technicalHtml?group("技术风险",technicalHtml,"signal-tag-technical"):""}</div>
+      </section>
+      <section class="vcp-deck-card sig-capital-deck">
+        <div class="vcp-deck-head"><span class="vcp-deck-title">资金验证</span></div>
+        ${capitalHtml}
+      </section>`;
+    return;
+  }
+
+  // Legacy historical signal packet fallback (dates before signal_window_v1)
+  const reasons=(row.setup_reasons||[]).filter(Boolean),actual=row.signal_kind==="TRIGGERED",components=row.setup_score_components||{},base=Number(components.structure_base??row.setup_structure_base??0),typeScore=Number(components.action_type_base??({PULLBACK_BUY:6,BREAKOUT_BUY:10,RETEST_BUY:15}[row.setup_signal]||0)),pattern=Number(row.setup_pattern_score)||0,quality=Number(components.action_quality_score??Math.max(0,pattern-typeScore)),risk=Number(components.risk_adjust??(actual?(Number(row.setup_score)||0)-base-pattern:0));
   const status=actual?"当日触发":row.plan_action==="FOLLOW"?"次日延续计划":"次日新计划";
   const scoreHeadSub=actual?`买点分 ${vcpNumber(row.setup_score,0)} = 结构 ${base} + 动作 ${pattern} + 风险 ${risk>=0?`+${risk}`:risk}`:`结构分 ${vcpNumber(row.structure_score,0)} · 最高潜在 ${esc(row.setup_quality||"—")} 级`;
   const scoreHtml=actual?`<div class="signal-score-grid"><div><span>结构基础</span><b>${base}</b></div><div><span>类型基础分</span><b>${typeScore}</b></div><div><span>动作质量分</span><b>${quality}</b></div><div><span>风险修正</span><b class="${risk>0?"is-up":risk<0?"is-down":""}">${risk>=0?`+${risk}`:risk}</b></div></div>`:`<div class="signal-score-grid"><div><span>结构分</span><b>${vcpNumber(row.structure_score,0)}</b></div><div><span>最高潜在等级</span><b>${esc(row.setup_quality||"—")}</b></div><div><span>计划优先级</span><b>${esc(row.plan_priority||"—")}</b></div><div><span>计划动作</span><b>${esc(row.plan_action==="FOLLOW"?"延续跟踪":row.plan_action==="NEW"?"新计划":row.plan_action||"—")}</b></div></div>`;
   const conditionHtml=actual?`<p class="sig-trigger-line">${signalPlanText(row)}</p>`:`<div class="signal-plan-grid"><div><span>普通触发价</span><b>${vcpNumber(row.trigger_price_low,2)} – ${vcpNumber(row.trigger_price_high,2)}</b></div><div><span>普通触发量</span><b>${esc(row.plan_volume_text||"—")}</b></div><div><span>A级价格区</span><b class="is-ideal">${vcpNumber(row.ideal_price_low,2)} – ${vcpNumber(row.ideal_price_high,2)}</b></div><div><span>A级量能</span><b>${esc(row.ideal_volume_text||"—")}</b></div><div><span>失效价</span><b class="is-invalid">${vcpNumber(row.invalid_price,2)}</b></div><div><span>计划类型</span><b>${esc(row.plan_action==="FOLLOW"?"延续参与":"首次触发")}</b></div></div>`;
-  // Visual Price Position Ladder SVG
   const closeP=num(row.close),ma20P=num(row.MA20),pivotP=num(row.pivot_price),supP=num(row.support_price),invP=num(row.invalid_price);
   const trigLo=num(row.trigger_price_low),trigHi=num(row.trigger_price_high),idealLo=num(row.ideal_price_low),idealHi=num(row.ideal_price_high);
   const distInvVal=closeP&&invP?((invP/closeP-1)*100):null;
@@ -1104,84 +1460,33 @@ function renderSignalDetail(row){
     const lo=minP-span*0.14,hi=maxP+span*0.14,W=700,H=96,padL=34,padR=34,railY=50,railW=W-padL-padR;
     const xOf=(p)=>padL+((p-lo)/(hi-lo||1))*railW;
     const zones=[];
-    if(invP!=null){
-      const ix=xOf(invP);
-      zones.push(`<rect class="sig-ld-danger" x="${padL}" y="${railY-5}" width="${Math.max(0,ix-padL).toFixed(1)}" height="10" rx="3"/>`);
-    }
-    if(trigLo!=null&&trigHi!=null&&trigHi>trigLo){
-      const x1=xOf(trigLo),x2=xOf(trigHi);
-      zones.push(`<rect class="sig-ld-trig" x="${x1.toFixed(1)}" y="${railY-7}" width="${Math.max(6,x2-x1).toFixed(1)}" height="14" rx="4"/>`);
-    }
-    if(idealLo!=null&&idealHi!=null&&idealHi>idealLo){
-      const x1=xOf(idealLo),x2=xOf(idealHi);
-      zones.push(`<rect class="sig-ld-ideal" x="${x1.toFixed(1)}" y="${railY-5}" width="${Math.max(5,x2-x1).toFixed(1)}" height="10" rx="3"/>`);
-    }
+    if(invP!=null){const ix=xOf(invP);zones.push(`<rect class="sig-ld-danger" x="${padL}" y="${railY-5}" width="${Math.max(0,ix-padL).toFixed(1)}" height="10" rx="3"/>`);}
+    if(trigLo!=null&&trigHi!=null&&trigHi>trigLo){const x1=xOf(trigLo),x2=xOf(trigHi);zones.push(`<rect class="sig-ld-trig" x="${x1.toFixed(1)}" y="${railY-7}" width="${Math.max(6,x2-x1).toFixed(1)}" height="14" rx="4"/>`);}
+    if(idealLo!=null&&idealHi!=null&&idealHi>idealLo){const x1=xOf(idealLo),x2=xOf(idealHi);zones.push(`<rect class="sig-ld-ideal" x="${x1.toFixed(1)}" y="${railY-5}" width="${Math.max(5,x2-x1).toFixed(1)}" height="10" rx="3"/>`);}
     const markers=[];
     if(invP!=null)markers.push({p:invP,x:xOf(invP),cls:"mk-inv",side:"bot",txt:`失效 ${invP.toFixed(2)}`});
-    if(supP!=null&&ma20P!=null&&Math.abs(supP-ma20P)/closeP<0.004){
-      markers.push({p:supP,x:xOf(supP),cls:"mk-sup",side:"bot",txt:`支撑/MA20 ${supP.toFixed(2)}`});
-    }else{
-      if(supP!=null)markers.push({p:supP,x:xOf(supP),cls:"mk-sup",side:"bot",txt:`支撑 ${supP.toFixed(2)}`});
-      if(ma20P!=null)markers.push({p:ma20P,x:xOf(ma20P),cls:"mk-ma20",side:"bot",txt:`MA20 ${ma20P.toFixed(2)}`});
-    }
+    if(supP!=null&&ma20P!=null&&Math.abs(supP-ma20P)/closeP<0.004){markers.push({p:supP,x:xOf(supP),cls:"mk-sup",side:"bot",txt:`支撑/MA20 ${supP.toFixed(2)}`});}else{if(supP!=null)markers.push({p:supP,x:xOf(supP),cls:"mk-sup",side:"bot",txt:`支撑 ${supP.toFixed(2)}`});if(ma20P!=null)markers.push({p:ma20P,x:xOf(ma20P),cls:"mk-ma20",side:"bot",txt:`MA20 ${ma20P.toFixed(2)}`});}
     if(pivotP!=null)markers.push({p:pivotP,x:xOf(pivotP),cls:"mk-pivot",side:"top",txt:`Pivot ${pivotP.toFixed(2)}`});
     markers.push({p:closeP,x:xOf(closeP),cls:"mk-close",side:"top",txt:`现价 ${closeP.toFixed(2)}`,isClose:true});
-    const layoutSide=(list,minGap)=>{
-      const sorted=list.slice().sort((a,b)=>a.x-b.x);
-      sorted.forEach(m=>{m.lx=Math.max(padL+32,Math.min(W-padR-32,m.x));});
-      for(let i=1;i<sorted.length;i++){
-        if(sorted[i].lx-sorted[i-1].lx<minGap)sorted[i].lx=sorted[i-1].lx+minGap;
-      }
-      for(let i=sorted.length-1;i>=1;i--){
-        if(sorted[i].lx>W-padR-26)sorted[i].lx=W-padR-26;
-        if(sorted[i].lx-sorted[i-1].lx<minGap)sorted[i-1].lx=sorted[i].lx-minGap;
-      }
-    };
-    layoutSide(markers.filter(m=>m.side==="top"),86);
-    layoutSide(markers.filter(m=>m.side==="bot"),86);
-    const mkSvg=markers.map(m=>{
-      const yLbl=m.side==="top"?20:84;
-      const yStem=m.side==="top"?railY-14:railY+14;
-      const guide=Math.abs(m.lx-m.x)>2?`<path class="sig-ld-stem ${m.cls}" d="M${m.x.toFixed(1)},${(m.side==="top"?railY-5:railY+5)} L${m.x.toFixed(1)},${yStem} L${m.lx.toFixed(1)},${(m.side==="top"?yLbl+5:yLbl-10)}"/>`:`<line class="sig-ld-stem ${m.cls}" x1="${m.x.toFixed(1)}" y1="${(m.side==="top"?railY-5:railY+5)}" x2="${m.x.toFixed(1)}" y2="${(m.side==="top"?yLbl+5:yLbl-10)}"/>`;
-      if(m.isClose){
-        const pw=74,ph=18,px=m.lx-pw/2,py=yLbl-13;
-        return `${guide}<circle class="sig-ld-halo" cx="${m.x.toFixed(1)}" cy="${railY}" r="8"/><circle class="sig-ld-close" cx="${m.x.toFixed(1)}" cy="${railY}" r="4"/><g class="sig-ld-pill"><rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pw}" height="${ph}" rx="4"/><text x="${m.lx.toFixed(1)}" y="${(yLbl-1).toFixed(1)}" text-anchor="middle">${esc(m.txt)}</text></g>`;
-      }
-      return `${guide}<circle class="sig-ld-dot ${m.cls}" cx="${m.x.toFixed(1)}" cy="${railY}" r="3.2"/><text class="sig-ld-lbl ${m.cls}" x="${m.lx.toFixed(1)}" y="${yLbl}" text-anchor="middle">${esc(m.txt)}</text>`;
-    }).join("");
+    const layoutSide=(list,minGap)=>{const sorted=list.slice().sort((a,b)=>a.x-b.x);sorted.forEach(m=>{m.lx=Math.max(padL+32,Math.min(W-padR-32,m.x));});for(let i=1;i<sorted.length;i++){if(sorted[i].lx-sorted[i-1].lx<minGap)sorted[i].lx=sorted[i-1].lx+minGap;}for(let i=sorted.length-1;i>=1;i--){if(sorted[i].lx>W-padR-26)sorted[i].lx=W-padR-26;if(sorted[i].lx-sorted[i-1].lx<minGap)sorted[i-1].lx=sorted[i].lx-minGap;}};
+    layoutSide(markers.filter(m=>m.side==="top"),86);layoutSide(markers.filter(m=>m.side==="bot"),86);
+    const mkSvg=markers.map(m=>{const yLbl=m.side==="top"?20:84,yStem=m.side==="top"?railY-14:railY+14,guide=Math.abs(m.lx-m.x)>2?`<path class="sig-ld-stem ${m.cls}" d="M${m.x.toFixed(1)},${(m.side==="top"?railY-5:railY+5)} L${m.x.toFixed(1)},${yStem} L${m.lx.toFixed(1)},${(m.side==="top"?yLbl+5:yLbl-10)}"/>`:`<line class="sig-ld-stem ${m.cls}" x1="${m.x.toFixed(1)}" y1="${(m.side==="top"?railY-5:railY+5)}" x2="${m.x.toFixed(1)}" y2="${(m.side==="top"?yLbl+5:yLbl-10)}"/>`;if(m.isClose){const pw=74,ph=18,px=m.lx-pw/2,py=yLbl-13;return `${guide}<circle class="sig-ld-halo" cx="${m.x.toFixed(1)}" cy="${railY}" r="8"/><circle class="sig-ld-close" cx="${m.x.toFixed(1)}" cy="${railY}" r="4"/><g class="sig-ld-pill"><rect x="${px.toFixed(1)}" y="${py.toFixed(1)}" width="${pw}" height="${ph}" rx="4"/><text x="${m.lx.toFixed(1)}" y="${(yLbl-1).toFixed(1)}" text-anchor="middle">${esc(m.txt)}</text></g>`;}return `${guide}<circle class="sig-ld-dot ${m.cls}" cx="${m.x.toFixed(1)}" cy="${railY}" r="3.2"/><text class="sig-ld-lbl ${m.cls}" x="${m.lx.toFixed(1)}" y="${yLbl}" text-anchor="middle">${esc(m.txt)}</text>`;}).join("");
     const legendHtml=(trigLo!=null&&trigHi!=null)?`<div class="sig-ld-legend"><span><i class="lg-trig"></i>普通触发区</span>${idealLo!=null&&idealHi!=null?'<span><i class="lg-ideal"></i>A级理想区</span>':""}<span><i class="lg-inv"></i>失效区</span></div>`:"";
     return `<div class="sig-ladder-wrap">${legendHtml}<svg class="sig-ladder-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="关键价位标尺"><rect class="sig-ld-track" x="${padL}" y="${railY-2}" width="${railW}" height="4" rx="2"/>${zones.join("")}${mkSvg}</svg></div>`;
   };
-  const market = signalsContext.market_notice || {};
-  const marketTone = ["supportive", "selective", "caution", "blocked"].includes(market.tone) ? market.tone : "caution";
-  const sourceTone=["core","expansion","both","unknown"].includes(row.source_tone)?row.source_tone:"unknown";
-  const financialTone=["verified","risk","unverified"].includes(row.financial_tone)?row.financial_tone:"unverified";
-  const financialTags=Array.isArray(row.financial_tags)&&row.financial_tags.length?row.financial_tags:["财务未查询"];
-  const financialTitle=[row.financial_report_period,row.financial_source].filter(Boolean).join(" · ")||"尚无可用财务快照";
-  const group=(label,content,className="")=>`<div class="signal-tag-group ${className}"><span class="signal-tag-label">${label}</span><div class="signal-tag-values">${content}</div></div>`;
-  const marketHtml=`<span class="market-status-pill market-${marketTone}" title="${esc((market.risk_tags||[]).join(" · ")||"同日市场环境")}">${esc(market.label||"市场状态待确认")} · ${esc(market.tag||"环境待确认")}</span>`;
-  const sectorStatus=row.sector_data_status||"READY",sectorStage=sectorStatus==="BUILDING"||sectorStatus==="BACKFILL"?"building":{"主线":"mainline","转强":"emerging","退潮":"fading","NONE":"watch"}[row.sector_phase]||"unknown";
-  const sectorPhaseText=sectorStatus==="BUILDING"?"数据积累":sectorStatus==="BACKFILL"?"回填数据":row.sector_phase==="NONE"?"观察":row.sector_phase||row.sector_state||"状态待确认";
-  const sectorLabel=row.sector_phase?[row.sector_name||"板块待确认",sectorPhaseText,sectorHealthText(row)].join(" · "):[row.sector_name||"板块待确认",row.sector_state||"状态待确认"].join(" · ");
-  const sectorTitle=!row.sector_phase?"旧版板块状态":row.sector_health==="数据不足"?"阶段趋势数据不足":`阶段趋势 ${sectorHealthLevelText(row)}；加权方向分 ${vcpNumber(row.sector_health_score,2)}，${row.position_guidance_mode==="MARKET_RANGE_SECTOR_GATE"?"用于参与资格，不影响额度":"不参与仓位折算"}`;
-  const sectorHtml=`<span class="sector-status-pill sector-stage-${sectorStage}" title="${esc(sectorTitle)}">${esc(sectorLabel)}</span>`;
-  const financialHtml=financialTags.map(tag=>`<span class="signal-financial-pill financial-${financialTone}" title="${esc(financialTitle)}">${esc(tag)}</span>`).join("");
   const additionalReasons=priorBreakoutReasons(row),retestContext=row.setup_signal==="RETEST_BUY",additionalRaw=retestContext?row.structure_score:row.prior_breakout_bonus_score,additionalScore=Number(additionalRaw),additionalTag=retestContext?"突破后正在形成新VCP":row.prior_breakout_context_tag,additionalScoreLabel=retestContext?"当前新结构分":"突破前结构分";
   const hasAdditionalScore=additionalRaw!=null&&additionalRaw!==""&&Number.isFinite(additionalScore),additionalText=hasAdditionalScore?`${additionalTag} · ${additionalScoreLabel} ${vcpNumber(additionalScore,0)}`:additionalTag;
   const additionalHtml=row.prior_breakout_context_tag?`<span class="signal-additional-pill" title="${esc(additionalReasons.join("；")||"量价附加参考")}">${esc(additionalText)}</span>`:"";
-  const technicalHtml=flags.map(flag=>`<span class="signal-technical-pill">${esc(signalRiskLabel(flag))}</span>`).join("");
   const factor=`${Math.round(Number(row.environment_factor||0)*100)}%`;
   const rangeText=values=>Array.isArray(values)&&values.length===2?(Number(values[1])<=0?"观察":Number(values[0])<=0?`≤${vcpNumber(values[1],0)}%`:`${vcpNumber(values[0],0)}%-${vcpNumber(values[1],0)}%`):"—";
   const breakdown=row.position_guidance_mode==="MARKET_RANGE_SECTOR_GATE"?`市场配置 ${rangeText(row.market_position_range)} · 板块资格 ${row.sector_eligible?"通过":"未通过或待确认"}`:(row.signal_kind==="PLAN"?`若A级触发 ${rangeText(row.plan_position_a)} · 若B级触发 ${rangeText(row.plan_position_b)} · 市场×板块阶段系数 ${factor}`:`${row.base_position?`买点基础 ${rangeText(row.base_position)} · `:""}市场×板块阶段系数 ${factor}`);
-  const capital=row.capital_support||{};
-  const capitalHtml=`<div class="sig-cap-split"><div class="sig-cap-col"><div class="sig-cap-head"><span>主力资金动向</span>${capitalState(capital.main_order_state,"main")}</div><div class="sig-cap-metrics"><div><span>最新主力净流入率</span><b>${capitalPct(capital.main_net_inflow_ratio)}</b></div><div><span>近3日主力流入天数</span><b>${capital.main_observation_days_3d?`${capital.main_positive_days_3d}/${capital.main_observation_days_3d}日`:"—"}</b></div></div><p class="sig-cap-date">数据日期 ${esc(capital.main_data_date||"待补")}</p></div><div class="sig-cap-col"><div class="sig-cap-head"><span>融资杠杆动向</span>${capitalState(capital.margin_state,"margin")}</div><div class="sig-cap-metrics"><div><span>近5日融资余额变化</span><b>${capitalPct(capital.financing_balance_change)}</b></div><div><span>最新融资净买入额</span><b>${capitalAmount(capital.financing_net_buy)}</b></div></div><p class="sig-cap-date">数据日期 ${esc(capital.margin_data_date||"待补")}</p></div></div>`;
   const summary = row.signal_kind === "PLAN"
     ? `${row.plan_reason || "次日买点计划"}，最高潜在${row.setup_quality || "—"}级；仅当上方量价条件同时满足时才转为实际买点。`
     : `${signalTypeLabel(row.setup_signal)}已在当日触发，${row.reason || "请结合上方量价参考与失效位跟踪。"}${row.previous_plan_hit ? "；前一交易日已有同类型计划。" : ""}`;
   const isActionable=row.position_status==="ACTIONABLE"||row.position_status==="PLAN_CONDITIONAL";
   $("signals-detail").innerHTML=`
     <div class="vcp-detail-head">
-      <div class="vcp-detail-title"><h3>${esc(row.name)}</h3><small>${esc(row.code)}</small></div>
+      <div class="vcp-detail-title"><h3>${esc(row.name)}</h3>${codeCopyHtml}</div>
       <div class="signal-primary-tags"><span class="status-pill ${actual?"status-triggered":"status-early"}">${status}</span>${row.previous_plan_hit?`<span class="sig-prev-hit" title="计划日 ${esc(row.previous_plan_source_date||"—")}">前日计划命中</span>`:""}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div>
     </div>
     <section class="sig-decision-deck">
@@ -1475,6 +1780,8 @@ renderModule = function () {
     $("valuation-content").classList.add("hidden");
     return renderModuleWithValuationBase();
   }
+  document.querySelector(".shell")?.classList.remove("is-split-workspace");
+  resetSplitScrollState();
   setModuleDates("valuation");
   ["market-content", "capital-content", "vcp-content", "signals-content", "backtest-content", "module-placeholder"].forEach((id) => $(id).classList.add("hidden"));
   $("valuation-content").classList.remove("hidden"); $("date-control").classList.remove("hidden");

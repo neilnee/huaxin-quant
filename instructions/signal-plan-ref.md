@@ -18,7 +18,7 @@
 - 窗口上沿：`window_high = structure_pivot`。
 - 窗口位置：`window_position_pct = (close - window_low) / (window_high - window_low) × 100`。
 - 窗口持续天数 `window_days`：自最近收缩段结束日（或进入窗口后未收盘跌破 `window_low`）起累计的交易日数。
-- 蓄力开窗门槛：`5/20量比 <= 1.0` 且 `volatility_contraction_ratio <= 0.95`（无日线数据时不误杀并标明待补），不设额外 Pivot 距离上限。
+- 蓄力开窗门槛：`5/20量比 <= 1.0` 且 `volatility_contraction_ratio <= 0.95`，不设额外 Pivot 距离上限；必须覆盖目标交易日的前复权日线，若缺失目标日或点时前复权失败，则降级为 `DATA_PENDING`（`pending_signal_type = "ACCUMULATION"`，`signal_label = "蓄力待确认"`），禁止复用前一日日线确认当日量幅。
 - 放量破位排除：当日阴线且 `daily_return_pct <= -4.0%`（或实体跌幅 `<= -4.0%`）且 `vol_ratio >= 1.5`，或连续 3 日收跌且均量放大（`avg_vol_3d >= vol_ma20 × 1.2`）。
 
 ### 2. 突破信号（`BREAKOUT`）与封板豁免
@@ -29,7 +29,7 @@
   - 在 `WAVE_ACTIVE` 下，只要收盘守住 `Pivot` 且满足 `high > prev_peak_high`、`close > prev_peak_close` 或触发封板，即延续 `BREAKOUT` 并更新高点；首次未创新高则校验回踩窗口下沿、回踩量能及放量暴跌条件，全部通过才切入 `RETEST`。
   - 在 `RETEST` 下，逐日检查以下退出事件：收盘跌破 `window_low`（含 `Pivot` 硬底线）、累计回踩均量超过突破波段均量（`retest_volume_ratio > 1.0`）、命中 `FAILED_RETEST_SELLING`、或超出高点后/突破后最长观察期；任一命中即在当日切入 `BREAKOUT_FAILED_PENDING`，后续不再无提示恢复原回踩窗口。未退出时，须满足 `high > prev_peak_high`、封板，或放量强阳创收盘新高（`close > prev_peak_close` 且量能不低于 20/5 日均量、收阳且收盘留存 `>= min_close_position`）才重新切回 `BREAKOUT`。
   - 在 `BREAKOUT_FAILED_PENDING` 下，若后续交易日重新通过完整突破质量门槛（含封板豁免），立即重置 `breakout_date / wave_start_idx / peak_high / peak_close` 开启新一轮 `BREAKOUT`；若截至目标日仍停留在 `[window_low, Pivot]` 且满足全部蓄力窗口门槛，则回流 `ACCUMULATION` 并记录 `reset_from_failed_breakout = true`。
-- 缺日线或点时前复权失败降级：逐日回放要求前复权日线精确覆盖 `breakout_date` 与 `trade_date`（缺失任一日不得顺延顶替或沿用前一日状态）；前复权抛 `ValueError` 时禁止回退原始 OHLC，记录复权警告并降级。降级线索统一输出 `signal_type = "DATA_PENDING"`（`pending_signal_type = "BREAKOUT" | "RETEST"`、`window_status = "PENDING_DATA"`、`has_window = false`、`data_incomplete = true`），仅保留固定双锚点并将 `window_low / window_high / breakout_peak / breakout_peak_close / retention_pct` 置 `null`，单独计入 `pending_data_total`，不计入 `retest_total / breakout_total`。
+- 缺日线或点时前复权失败降级：逐日回放按市场交易日历校验 `[breakout_date, trade_date]` 完整覆盖（区分已有停牌证据的停牌日与未知缺口，存在任一未知缺口或缺失突破日/目标日不得跨缺口继续回放）；蓄力同样校验目标交易日覆盖；前复权抛 `ValueError` 时禁止回退原始 OHLC，记录复权警告并降级。降级线索统一输出 `signal_type = "DATA_PENDING"`（`pending_signal_type = "ACCUMULATION" | "BREAKOUT" | "RETEST"`、`window_status = "PENDING_DATA"`、`has_window = false`、`data_incomplete = true`、`missing_dates = [...]`），仅保留固定双锚点并将 `window_low / window_high / breakout_peak / breakout_peak_close / retention_pct` 置 `null`，单独计入 `pending_data_total`，不计入已确认三类信号统计。
 
 ### 3. 回踩窗口（`RETEST`）与滚动参考
 

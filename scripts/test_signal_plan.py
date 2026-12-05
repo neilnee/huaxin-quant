@@ -485,7 +485,108 @@ class SignalWindowTests(unittest.TestCase):
         self.assertIsNone(reason_tgt)
         self.assertEqual(rec_tgt["signal_type"], "DATA_PENDING")
         self.assertTrue(rec_tgt["data_incomplete"])
+        self.assertEqual(rec_tgt["missing_dates"], ["2026-11-04"])
         self.assertIn("2026-11-04", rec_tgt["data_incomplete_reason"])
+
+    def test_intermediate_missing_trading_day_vs_confirmed_suspension(self):
+        # Trading calendar has 11-02, 11-03, 11-04; stock bars have 11-02 (breakout) and 11-04 (retest),
+        # omitting 11-03.
+        trading_days = [f"2026-10-{i + 1:02d}" for i in range(15)] + ["2026-11-02", "2026-11-03", "2026-11-04"]
+        bars_gap = quiet_history_bars(15, [
+            ("2026-11-02", 23.50, 25.20, 23.40, 25.00, 200000.0),
+            ("2026-11-04", 24.70, 24.90, 24.30, 24.50, 75000.0),
+        ])
+        row = base_vcp_row(
+            post_breakout_state="POST_BREAKOUT_RETEST",
+            structure_pivot=23.65,
+            structure_breakout_date="2026-11-02",
+            structure_breakout_level=23.65,
+            structure_breakout_score=76.0,
+            breakout_days=2,
+            close=24.50,
+        )
+
+        # 1) Unknown intermediate gap (no suspension evidence) -> DATA_PENDING with missing_dates
+        rec_gap, reason_gap = evaluate_breakout_or_retest(
+            row, bars_gap, "2026-11-04", trading_dates=trading_days
+        )
+        self.assertIsNone(reason_gap)
+        self.assertEqual(rec_gap["signal_type"], "DATA_PENDING")
+        self.assertEqual(rec_gap["pending_signal_type"], "RETEST")
+        self.assertFalse(rec_gap["has_window"])
+        self.assertTrue(rec_gap["data_incomplete"])
+        self.assertEqual(rec_gap["missing_dates"], ["2026-11-03"])
+        self.assertEqual(rec_gap["structure_pivot"], 23.65)
+        self.assertEqual(rec_gap["structure_invalid_price"], 20.5)
+
+        doc_gap = build_signal_plan(
+            {"meta": {"run_date": "2026-11-04"}, "results": [row]},
+            "261104",
+            bars_by_code={"002262": bars_gap},
+            trading_dates=trading_days,
+        )
+        self.assertEqual(doc_gap["summary"]["retest_total"], 0)
+        self.assertEqual(doc_gap["summary"]["pending_data_total"], 1)
+
+        # 2) Confirmed suspension on 2026-11-03 -> NOT an unknown gap, proceeds as confirmed RETEST
+        rec_susp, reason_susp = evaluate_breakout_or_retest(
+            row, bars_gap, "2026-11-04", trading_dates=trading_days, suspended_dates={"2026-11-03"}
+        )
+        self.assertIsNone(reason_susp)
+        self.assertEqual(rec_susp["signal_type"], "RETEST")
+        self.assertTrue(rec_susp["has_window"])
+        self.assertFalse(rec_susp["data_incomplete"])
+        self.assertEqual(rec_susp["missing_dates"], [])
+        self.assertEqual(rec_susp["suspended_dates_in_wave"], ["2026-11-03"])
+
+        # Also verify SQLite loader extracts confirmed suspension evidence from universe_members
+        import sqlite3
+        import tempfile
+        from scripts.signal_plan import load_suspended_dates_for_codes
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "market.sqlite"
+            with sqlite3.connect(str(db_path)) as conn:
+                conn.execute("CREATE TABLE universe_members (trade_date TEXT, code TEXT, eligible INTEGER, exclusion_reason TEXT)")
+                conn.execute("CREATE TABLE daily_bars (code TEXT, trade_date TEXT, open REAL, high REAL, low REAL, close REAL, volume REAL)")
+                conn.execute("INSERT INTO universe_members VALUES ('2026-11-03', '002262', 0, '停牌')")
+            loaded_susp = load_suspended_dates_for_codes(["002262"], "2026-11-04", market_db_path=db_path)
+            self.assertEqual(loaded_susp.get("002262"), {"2026-11-03"})
+
+    def test_accumulation_missing_target_day_or_qfq_failure_degrades_to_data_pending(self):
+        # Bars end at 2026-11-03 while run_date is 2026-11-04 -> MUST NOT confirm ACCUMULATION using stale bars!
+        stale_bars = quiet_history_bars(16, [
+            ("2026-11-02", 22.30, 22.50, 22.10, 22.40, 62000.0),
+            ("2026-11-03", 22.40, 22.65, 22.30, 22.60, 58000.0),
+        ])
+        row = base_vcp_row(close=22.80)
+        rec, reason = evaluate_accumulation(row, stale_bars, trade_date_iso="2026-11-04")
+        self.assertIsNone(reason)
+        self.assertEqual(rec["signal_type"], "DATA_PENDING")
+        self.assertEqual(rec["pending_signal_type"], "ACCUMULATION")
+        self.assertEqual(rec["signal_label"], "蓄力待确认")
+        self.assertFalse(rec["has_window"])
+        self.assertTrue(rec["data_incomplete"])
+        self.assertEqual(rec["missing_dates"], ["2026-11-04"])
+        self.assertIsNone(rec["window_low"])
+        self.assertIsNone(rec["window_high"])
+        self.assertEqual(rec["structure_pivot"], 23.65)
+        self.assertEqual(rec["structure_invalid_price"], 20.5)
+
+        doc = build_signal_plan(
+            {"meta": {"run_date": "2026-11-04"}, "results": [row]},
+            "261104",
+            bars_by_code={"002262": stale_bars},
+        )
+        self.assertEqual(doc["summary"]["accumulation_total"], 0)
+        self.assertEqual(doc["summary"]["pending_data_total"], 1)
+
+        # qfq failure (data_issue set, df=None) also degrades to DATA_PENDING rather than confirming ACCUMULATION
+        rec_qfq, reason_qfq = evaluate_accumulation(row, None, trade_date_iso="2026-11-04", data_issue="bad factor")
+        self.assertIsNone(reason_qfq)
+        self.assertEqual(rec_qfq["signal_type"], "DATA_PENDING")
+        self.assertEqual(rec_qfq["pending_signal_type"], "ACCUMULATION")
+        self.assertIn("前复权失败", rec_qfq["data_incomplete_reason"])
 
     def test_qfq_failure_discards_raw_bars_and_records_error(self):
         import sqlite3

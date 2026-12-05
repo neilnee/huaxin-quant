@@ -306,6 +306,71 @@ def load_adjusted_bars_for_codes(
     return result
 
 
+def load_trading_dates(
+    trade_date_iso: str,
+    market_db_path: Path | None = None,
+    lookback_days: int = 120,
+) -> list[str]:
+    """Load market trading calendar dates up to trade_date_iso from market_data.sqlite."""
+    db_path = Path(market_db_path or MARKET_DB)
+    if not trade_date_iso or not db_path.exists():
+        return []
+    with sqlite3.connect(str(db_path)) as conn:
+        rows = conn.execute(
+            """SELECT DISTINCT trade_date
+                 FROM daily_bars
+                WHERE trade_date <= ?
+                ORDER BY trade_date DESC
+                LIMIT ?""",
+            (trade_date_iso, lookback_days),
+        ).fetchall()
+    return [str(r[0])[:10] for r in reversed(rows) if r and r[0]]
+
+
+def load_suspended_dates_for_codes(
+    codes: list[str],
+    trade_date_iso: str,
+    market_db_path: Path | None = None,
+) -> dict[str, set[str]]:
+    """Load confirmed suspension dates per code from market_data.sqlite evidence."""
+    db_path = Path(market_db_path or MARKET_DB)
+    unique_codes = list(dict.fromkeys(normalize_code(c) for c in codes if normalize_code(c)))
+    if not unique_codes or not trade_date_iso or not db_path.exists():
+        return {}
+    suspended: dict[str, set[str]] = {}
+    placeholders = ",".join("?" for _ in unique_codes)
+    with sqlite3.connect(str(db_path)) as conn:
+        tables = {
+            r[0]
+            for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+        }
+        if "universe_members" in tables:
+            rows = conn.execute(
+                f"""SELECT code, trade_date, exclusion_reason
+                      FROM universe_members
+                     WHERE code IN ({placeholders})
+                       AND trade_date <= ?
+                       AND exclusion_reason IS NOT NULL""",
+                (*unique_codes, trade_date_iso),
+            ).fetchall()
+            for code, tdate, reason in rows:
+                reason_txt = str(reason or "")
+                if "SUSPEND" in reason_txt.upper() or "停牌" in reason_txt:
+                    suspended.setdefault(normalize_code(code), set()).add(str(tdate)[:10])
+        if "daily_bars" in tables:
+            zero_rows = conn.execute(
+                f"""SELECT code, trade_date
+                      FROM daily_bars
+                     WHERE code IN ({placeholders})
+                       AND trade_date <= ?
+                       AND volume <= 0""",
+                (*unique_codes, trade_date_iso),
+            ).fetchall()
+            for code, tdate in zero_rows:
+                suspended.setdefault(normalize_code(code), set()).add(str(tdate)[:10])
+    return suspended
+
+
 def prepare_bars(frame: pd.DataFrame | None) -> pd.DataFrame | None:
     if frame is None or frame.empty:
         return None
@@ -618,6 +683,7 @@ def evaluate_accumulation(
     df: pd.DataFrame | None,
     cfg: dict | None = None,
     *,
+    trade_date_iso: str | None = None,
     allow_post_breakout_reset: bool = False,
     prior_failed_date: str | None = None,
     prior_failed_reason: str | None = None,
@@ -668,6 +734,82 @@ def evaluate_accumulation(
         return None, "收盘跌破蓄力窗口下沿"
     if close > window_high:
         return None, "收盘已超过结构Pivot"
+
+    # Target-day daily bar & qfq coverage check: never confirm today's accumulation with stale bars or raw OHLC
+    df_acc = None
+    acc_missing_issue = (
+        f"点时前复权失败（{data_issue}），已禁用未复权原始日线" if data_issue else None
+    )
+    acc_missing_dates: list[str] = []
+    if df is not None and not df.empty:
+        if trade_date_iso:
+            exact_target = df.index[df["date"] == trade_date_iso].tolist()
+            if exact_target:
+                df_acc = df.iloc[:exact_target[-1] + 1].reset_index(drop=True)
+            else:
+                acc_missing_issue = acc_missing_issue or f"本地日线缺少目标交易日 {trade_date_iso}"
+                acc_missing_dates = [trade_date_iso]
+        else:
+            df_acc = df.reset_index(drop=True)
+    else:
+        acc_missing_issue = acc_missing_issue or (
+            f"本地日线缺少目标交易日 {trade_date_iso}" if trade_date_iso else "本地日线历史缺失"
+        )
+        if trade_date_iso:
+            acc_missing_dates = [trade_date_iso]
+
+    if acc_missing_issue or df_acc is None or df_acc.empty:
+        if data_issue and trade_date_iso and not acc_missing_dates:
+            acc_missing_dates = [trade_date_iso]
+        last_pb = abs(safe_float(last_seg.get("close_pullback_pct"), 0.0))
+        pending_facts = [
+            make_fact(
+                "tightness", "收缩结构", f"{len(group)}段 · 末段 -{last_pb:.1f}%",
+                f"低点抬升 {fmt_price(first_low)} → {fmt_price(last_low)}",
+                "good" if last_pb <= 7.0 else "neutral",
+            ),
+            make_fact("volume", "量能收敛", "待确认", "缺少目标交易日前复权日线，当日量能与卖压留待核验", "neutral"),
+            make_fact("volatility", "波动收窄", "待确认", "缺少目标交易日前复权日线，不用前一日波动替代", "neutral"),
+            make_fact("anchors", "固定结构锚点", f"Pivot {fmt_price(pivot)}", f"结构失效位 {fmt_price(invalid_price)} · 现价 {fmt_price(close)}", "neutral"),
+        ]
+        pending_evidence = [
+            f"{acc_missing_issue}，仅保留策略库已核验的固定双锚点（Pivot {fmt_price(pivot)} / 失效位 {fmt_price(invalid_price)}）。",
+            "当日波动收窄与放量下行检查留待补齐目标交易日前复权日线后核验，不计入已确认蓄力窗口。",
+        ]
+        if allow_post_breakout_reset:
+            pending_evidence.insert(
+                0,
+                f"前序试探突破于 {prior_failed_date or '前期'} 失效后回落至 Pivot 下方，但当日日线未就绪，暂标为待核线索。",
+            )
+        return build_signal_record(
+            row=row,
+            signal_type="DATA_PENDING",
+            structure_pivot=pivot,
+            structure_invalid_price=invalid_price,
+            has_window=False,
+            window_kind="DATA_PENDING",
+            window_low=None,
+            window_high=None,
+            window_days=1,
+            window_position_pct=None,
+            signal_facts=pending_facts,
+            signal_evidence=pending_evidence,
+            window_rule_note=f"数据待确认（{acc_missing_issue}）：固定结构锚点 Pivot {fmt_price(pivot)} / 失效位 {fmt_price(invalid_price)}，蓄力窗口与当日量幅条件待补齐目标日前复权日线后核验。",
+            vol_stats=compute_volatility_stats(None),
+            extra={
+                "signal_label_override": "蓄力待确认",
+                "pending_signal_type": "ACCUMULATION",
+                "window_status": "PENDING_DATA",
+                "data_incomplete": True,
+                "data_incomplete_reason": acc_missing_issue,
+                "missing_dates": acc_missing_dates,
+                "reset_from_failed_breakout": bool(allow_post_breakout_reset),
+                "last_failed_breakout_date": prior_failed_date if allow_post_breakout_reset else None,
+                "structure_score_display": round_num(structure_score, 2),
+            },
+        ), None
+
+    df = df_acc
 
     # Volume convergence gate
     vol_dry = safe_float(row.get("volume_dry_up"))
@@ -819,6 +961,8 @@ def evaluate_breakout_or_retest(
     cfg: dict | None = None,
     *,
     data_issue: str | None = None,
+    trading_dates: list[str] | set[str] | None = None,
+    suspended_dates: set[str] | list[str] | None = None,
 ) -> tuple[dict | None, str | None]:
     full_cfg = cfg or CONFIG
     bo_cfg = full_cfg["breakout"]
@@ -840,6 +984,8 @@ def evaluate_breakout_or_retest(
 
     # Require exact coverage of trade_date_iso before running the day-by-day state machine
     df_walk = None
+    missing_dates: list[str] = []
+    suspended_in_wave: list[str] = []
     coverage_issue = (
         f"点时前复权失败（{data_issue}），已禁用未复权原始日线" if data_issue else None
     )
@@ -850,8 +996,11 @@ def evaluate_breakout_or_retest(
                 df_walk = df.iloc[:exact_target[-1] + 1].reset_index(drop=True)
             else:
                 coverage_issue = coverage_issue or f"本地日线缺少目标交易日 {trade_date_iso}"
+                missing_dates = [trade_date_iso]
         else:
             df_walk = df.reset_index(drop=True)
+    elif trade_date_iso:
+        missing_dates = [trade_date_iso]
 
     # Unify sealed limit-up start across both PRE_BREAKOUT and Model 2 POST_BREAKOUT takeover
     if df_walk is not None:
@@ -885,9 +1034,37 @@ def evaluate_breakout_or_retest(
         else:
             bo_idx = None
             coverage_issue = coverage_issue or f"本地日线缺少突破日 {bo_date}"
+            missing_dates = [bo_date]
     else:
         bo_idx = None
         coverage_issue = coverage_issue or "本地日线历史缺失"
+
+    # Check intermediate trading-day coverage between bo_date and trade_date_iso:
+    # distinguish confirmed suspension evidence from unknown missing bars.
+    if bo_idx is not None and df_walk is not None and trading_dates:
+        end_date = trade_date_iso or str(df_walk.iloc[-1]["date"])
+        expected_dates = [
+            str(d)[:10]
+            for d in sorted(set(trading_dates))
+            if bo_date <= str(d)[:10] <= end_date
+        ]
+        actual_dates = set(df_walk["date"].iloc[bo_idx:].tolist())
+        confirmed_suspended = {
+            str(d)[:10] for d in (suspended_dates or ()) if d
+        } | {
+            str(d)[:10] for d in (row.get("suspended_dates") or ()) if d
+        }
+        unknown_missing = [
+            d for d in expected_dates if d not in actual_dates and d not in confirmed_suspended
+        ]
+        suspended_in_wave = [
+            d for d in expected_dates if d not in actual_dates and d in confirmed_suspended
+        ]
+        if unknown_missing:
+            missing_dates = unknown_missing
+            preview = ", ".join(unknown_missing[:5]) + (" 等" if len(unknown_missing) > 5 else "")
+            coverage_issue = f"突破至目标日之间缺少 {len(unknown_missing)} 个交易日行情（{preview}）"
+            bo_idx = None
 
     if bo_idx is None or df_walk is None or df_walk.empty:
         bo_days = int(safe_float(row.get("breakout_days"), 0))
@@ -904,13 +1081,13 @@ def evaluate_breakout_or_retest(
             [
                 make_fact("momentum", "突破推进", "待确认", "缺少完整前复权波段日线，未推算波段高点", "neutral"),
                 make_fact("volume", "量能配合", "待确认", "缺少前复权日线量能序列", "neutral"),
-                make_fact("retention", "收盘留存", "待确认", "缺少突破日或目标日高低价", "neutral"),
+                make_fact("retention", "收盘留存", "待确认", "缺少突破日、中间交易日或目标日高低价", "neutral"),
                 make_fact("structure", "结构底色", f"{eff_structure_score:.0f} 分", f"固定锚点 Pivot {fmt_price(pivot)} / 失效 {fmt_price(invalid_price)}", "good" if eff_structure_score >= 70 else "neutral"),
             ]
             if intended_type == "BREAKOUT"
             else [
                 make_fact("retention", "突破成果保留", "待确认", "缺少完整前复权波段高点，不以现价替代", "neutral"),
-                make_fact("volume", "回踩量能", "待确认", "缺少前复权突破与回踩量能序列", "neutral"),
+                make_fact("volume", "回踩量能", "待确认", "缺少完整前复权突破与回踩量能序列", "neutral"),
                 make_fact("volatility", "回踩波动", "待确认", "缺少前复权日线 ATR14 基准", "neutral"),
                 make_fact("anchors", "固定结构锚点", f"Pivot {fmt_price(pivot)}", f"结构失效位 {fmt_price(invalid_price)} · 现价 {fmt_price(close)}", "neutral"),
             ]
@@ -947,6 +1124,7 @@ def evaluate_breakout_or_retest(
                 "limit_up_exempt": False,
                 "data_incomplete": True,
                 "data_incomplete_reason": issue_desc,
+                "missing_dates": missing_dates,
                 "structure_score_display": round_num(eff_structure_score, 2),
             },
         ), None
@@ -1070,6 +1248,7 @@ def evaluate_breakout_or_retest(
                 row,
                 df,
                 full_cfg,
+                trade_date_iso=trade_date_iso,
                 allow_post_breakout_reset=True,
                 prior_failed_date=last_failed_date,
                 prior_failed_reason=last_failed_reason,
@@ -1139,6 +1318,8 @@ def evaluate_breakout_or_retest(
                 0,
                 f"前序试探突破曾于 {last_failed_date or '前期'} 失效{fail_tag}，本轮于 {active_bo_date} 放量重启新一轮突破（波段起点与峰值已重置）。",
             )
+        if suspended_in_wave:
+            evidence.append(f"波段期间包含已确认停牌日（{', '.join(suspended_in_wave)}），已按停牌排除，不视为行情缺口。")
         win_pos = clamp((close - window_low) / max(0.01, window_high - window_low) * 100.0, 0.0, 100.0)
         return build_signal_record(
             row=row,
@@ -1167,6 +1348,7 @@ def evaluate_breakout_or_retest(
                 "limit_up_exempt": bool(any_limit_up or latest_limit_up),
                 "prior_failed_breakouts": prior_failed_attempts,
                 "last_failed_breakout_date": last_failed_date,
+                "suspended_dates_in_wave": suspended_in_wave,
                 "structure_score_display": round_num(eff_structure_score, 2),
             },
         ), None
@@ -1240,6 +1422,8 @@ def evaluate_breakout_or_retest(
             0,
             f"前序试探突破曾于 {last_failed_date or '前期'} 失效{fail_tag}，本轮于 {active_bo_date} 放量重启突破后进入当前回踩窗口。",
         )
+    if suspended_in_wave:
+        evidence.append(f"波段期间包含已确认停牌日（{', '.join(suspended_in_wave)}），已按停牌排除，不视为行情缺口。")
     win_pos = clamp((close - window_low) / max(0.01, window_high - window_low) * 100.0, 0.0, 100.0)
     return build_signal_record(
         row=row,
@@ -1268,6 +1452,7 @@ def evaluate_breakout_or_retest(
             "limit_up_exempt": bool(any_limit_up),
             "prior_failed_breakouts": prior_failed_attempts,
             "last_failed_breakout_date": last_failed_date,
+            "suspended_dates_in_wave": suspended_in_wave,
             "structure_score_display": round_num(eff_structure_score, 2),
         },
     ), None
@@ -1346,6 +1531,8 @@ def build_signal_record(
         "last_failed_breakout_date": extra.get("last_failed_breakout_date"),
         "data_incomplete": bool(extra.get("data_incomplete", False)),
         "data_incomplete_reason": extra.get("data_incomplete_reason"),
+        "missing_dates": list(extra.get("missing_dates") or []),
+        "suspended_dates_in_wave": list(extra.get("suspended_dates_in_wave") or []),
         "volume": round_volume(row.get("volume")),
         "vol_ma5": round_volume(row.get("vol_ma5")),
         "vol_ma20": round_volume(row.get("vol_ma20")),
@@ -1374,6 +1561,8 @@ def build_signal_plan(
     date_yy: str,
     *,
     bars_by_code: dict[str, pd.DataFrame] | None = None,
+    trading_dates: list[str] | set[str] | None = None,
+    suspended_dates_by_code: dict[str, set[str] | list[str]] | None = None,
     market_db_path: Path | None = None,
     progress_file: str | None = None,
     config: dict | None = None,
@@ -1400,14 +1589,31 @@ def build_signal_plan(
 
     adjustment_errors: dict[str, str] = {}
     if bars_by_code is None:
+        eligible_codes = [row.get("code", "") for row in eligible_rows]
         raw_bars = load_adjusted_bars_for_codes(
-            [row.get("code", "") for row in eligible_rows],
+            eligible_codes,
             run_date,
             market_db_path=market_db_path,
             errors_out=adjustment_errors,
         )
+        eff_trading_dates = (
+            list(trading_dates)
+            if trading_dates is not None
+            else load_trading_dates(run_date, market_db_path=market_db_path)
+        )
+        eff_suspended = (
+            {normalize_code(k): set(v) for k, v in suspended_dates_by_code.items()}
+            if suspended_dates_by_code is not None
+            else load_suspended_dates_for_codes(eligible_codes, run_date, market_db_path=market_db_path)
+        )
     else:
         raw_bars = {normalize_code(k): v for k, v in bars_by_code.items()}
+        eff_trading_dates = list(trading_dates) if trading_dates is not None else None
+        eff_suspended = (
+            {normalize_code(k): set(v) for k, v in suspended_dates_by_code.items()}
+            if suspended_dates_by_code is not None
+            else {}
+        )
 
     prepared_bars = {code: prepare_bars(frame) for code, frame in raw_bars.items()}
 
@@ -1416,9 +1622,24 @@ def build_signal_plan(
         code = normalize_code(row.get("code"))
         df = prepared_bars.get(code)
         issue = adjustment_errors.get(code)
-        record, reason = evaluate_breakout_or_retest(row, df, run_date, cfg, data_issue=issue)
+        susp = eff_suspended.get(code)
+        record, reason = evaluate_breakout_or_retest(
+            row,
+            df,
+            run_date,
+            cfg,
+            data_issue=issue,
+            trading_dates=eff_trading_dates,
+            suspended_dates=susp,
+        )
         if record is None and reason is None and post_breakout_state(row) == "PRE_BREAKOUT":
-            record, reason = evaluate_accumulation(row, df, cfg, data_issue=issue)
+            record, reason = evaluate_accumulation(
+                row,
+                df,
+                cfg,
+                trade_date_iso=run_date,
+                data_issue=issue,
+            )
         if record is not None:
             signals.append(record)
         elif reason:

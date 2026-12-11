@@ -458,28 +458,32 @@ function buildCapitalNarrative(row){
     points.push(`<b>流出信号：</b>${outDesc}`);
   }
   const moRatio=capitalSignedPct(mo.mean_3d_ratio), moPos=Number(mo.positive_days_5d??0);
-  const moComplete=mo.recent_3d_complete!==false;
-  const staleNote=(!moComplete&&moState!=="MAPPING_UNRELIABLE"&&moState!=="INSUFFICIENT")
-    ?`（截至观测日近3个交易日主力数据不完整，最新日 ${esc(mo.data_date||"待补")}，暂不参与排序调整）`:"";
-  const moMap={
-    INFLOW_ACCELERATING:st==="SURGE_INFLOW"&&moComplete
-      ?`板块主力近3日净流入 ${moRatio} 且继续增强（${moPos}/5日为正）；叠加放量过热，资金一致性已高，<b>需留意短线情绪拥挤与分歧</b>。`
-      :`板块主力近3日净流入 ${moRatio} 且继续增强（${moPos}/5日为正），盘口大单同步净流入，短线交易热度偏高。`,
-    INFLOW_PERSISTENT:st==="SURGE_INFLOW"&&moComplete
-      ?`板块主力近3日持续净流入 ${moRatio}（${moPos}/5日为正）；高位放量阶段需防范一致过热后的兑现。`
-      :`板块主力近3日持续净流入 ${moRatio}（${moPos}/5日为正），盘口大单同步净流入。`,
-    INFLOW_WEAKENING:`板块主力近3日均值仍为正（${moRatio}），但最新一日或短期动量已回落，说明大单追涨力度在减弱。`,
-    BALANCED:`板块主力近3日净流入率接近零轴（${moRatio}，${moPos}/5日为正），说明盘口大单既未一致扫货也未明显砸盘，当前以<b>温和换手承接</b>为主、尚未进入一致过热。`,
-    OUTFLOW_WEAKENING:`板块主力近3日仍为净流出（${moRatio}），但最新一日流出压力有所缓和，仍需观察是否真正止跌回流。`,
-    OUTFLOW_PERSISTENT:isOutflow
-      ?(moComplete?`板块主力近3日持续净流出 ${moRatio}（仅 ${moPos}/5日为正），与日线流出警示形成<b>主力共振流出</b>。`:`板块主力已有记录呈持续净流出（${moRatio}），因近3日数据不完整未加权前置。`)
-      :(moComplete?`板块主力近3日持续净流出 ${moRatio}（仅 ${moPos}/5日为正），与日线收盘承接背离，存在高位借拉高派发风险，已自动降权置底。`:`板块主力已有记录呈持续净流出（${moRatio}），因近3日数据不完整未触发降权置底。`),
-    OUTFLOW_ACCELERATING:isOutflow
-      ?(moComplete?`板块主力近3日加速净流出 ${moRatio}（仅 ${moPos}/5日为正），卖压扩大，与流出警示共振。`:`板块主力已有记录呈加速净流出（${moRatio}），因近3日数据不完整未加权前置。`)
-      :(moComplete?`板块主力近3日加速净流出 ${moRatio}，与日线承接严重背离，已自动降权置底。`:`板块主力已有记录呈加速净流出（${moRatio}），因近3日数据不完整未触发降权置底。`),
-    MAPPING_UNRELIABLE:`申万二级与财富通板块映射纯度/覆盖不足，已跳过板块层主力估算，请直接以右侧前5只核心股的主力与融资作替代验证。`,
-  };
-  points.push(`<b>盘口主力：</b>${(moMap[moState]||"板块主力缓存待补，暂以日线量价承接与右侧核心个股作为观测依据。")}${staleNote}`);
+  const moIncomplete=capitalMainOrderIncomplete(mo);
+  if(moIncomplete){
+    const dateTxt=esc(mo.data_date||"待补");
+    const sampleTxt=mo.mean_3d_ratio!=null?`已有样本均值 ${moRatio}（近5日正流入 ${moPos} 日），`:"";
+    points.push(`<b>盘口主力：</b>截至观测日近3个交易日数据不完整（最新有效日 ${dateTxt}），${sampleTxt}暂不作近3日趋势确认，也不参与排序调整。`);
+  }else{
+    const moMap={
+      INFLOW_ACCELERATING:st==="SURGE_INFLOW"
+        ?`板块主力近3日净流入 ${moRatio} 且继续增强（${moPos}/5日为正）；叠加放量过热，资金一致性已高，<b>需留意短线情绪拥挤与分歧</b>。`
+        :`板块主力近3日净流入 ${moRatio} 且继续增强（${moPos}/5日为正），盘口大单同步净流入，短线交易热度偏高。`,
+      INFLOW_PERSISTENT:st==="SURGE_INFLOW"
+        ?`板块主力近3日持续净流入 ${moRatio}（${moPos}/5日为正）；放量过热阶段需防范一致过热后的兑现。`
+        :`板块主力近3日持续净流入 ${moRatio}（${moPos}/5日为正），盘口大单同步净流入。`,
+      INFLOW_WEAKENING:`板块主力近3日均值仍为正（${moRatio}），但最新一日或短期动量已回落，说明大单追涨力度在减弱。`,
+      BALANCED:`板块主力近3日净流入率接近零轴（${moRatio}，${moPos}/5日为正），说明盘口大单既未一致扫货也未明显砸盘，当前以<b>温和换手承接</b>为主、尚未进入一致过热。`,
+      OUTFLOW_WEAKENING:`板块主力近3日仍为净流出（${moRatio}），但最新一日流出压力有所缓和，仍需观察是否真正止跌回流。`,
+      OUTFLOW_PERSISTENT:isOutflow
+        ?`板块主力近3日持续净流出 ${moRatio}（仅 ${moPos}/5日为正），与日线流出警示形成<b>主力共振流出</b>。`
+        :`板块主力近3日持续净流出 ${moRatio}（仅 ${moPos}/5日为正），与日线收盘承接背离，存在高位借拉高派发风险，已自动降权置底。`,
+      OUTFLOW_ACCELERATING:isOutflow
+        ?`板块主力近3日加速净流出 ${moRatio}（仅 ${moPos}/5日为正），卖压扩大，与流出警示共振。`
+        :`板块主力近3日加速净流出 ${moRatio}，与日线承接严重背离，已自动降权置底。`,
+      MAPPING_UNRELIABLE:`申万二级与财富通板块映射纯度/覆盖不足，已跳过板块层主力估算，请直接以右侧前5只核心股的主力与融资作替代验证。`,
+    };
+    points.push(`<b>盘口主力：</b>${moMap[moState]||"板块主力缓存待补，暂以日线量价承接与右侧核心个股作为观测依据。"}`);
+  }
   const stocks=row.top_stocks||[];
   const inCnt=stocks.filter(s=>s.main_order_state==="INFLOW").length;
   const outCnt=stocks.filter(s=>s.main_order_state==="OUTFLOW").length;

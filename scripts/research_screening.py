@@ -34,7 +34,7 @@ WINDOW_SOURCES = {'ACCUMULATION': '蓄力窗口', 'BREAKOUT': '突破中', 'RETE
 BLOCKED_BLOOM = {'RISK_BLOCKED', 'DATA_ISSUE', 'INVALID', 'EXIT'}
 DECISIONS = {'重点研究', '条件观察', '突破/强势后跟踪', '待核'}
 REVIEW_FIELDS = ('code', 'wave_start', 'price_volume', 'support_supply',
-                 'decision', 'reason', 'comparison_reason', 'priority_rank')
+                 'decision', 'reason', 'comparison_reason', 'priority_rank', 'follow_up')
 
 
 def number(value):
@@ -387,6 +387,8 @@ def check_review(selection, review):
         code = row.get('code')
         if set(row) - set(REVIEW_FIELDS):
             errors.append(f'{code}: 只允许填写人工字段，不得改写评分事实')
+        if row.get('follow_up') is not None and not isinstance(row['follow_up'], bool):
+            errors.append(f'{code}: follow_up 须为布尔值')
         if code not in facts or code not in expected:
             continue
         decision = row.get('decision')
@@ -437,19 +439,22 @@ def check_review(selection, review):
             'pending_codes': pending, 'focus_codes': [r['code'] for r in focuses]}
 
 
-def check_handoff(selection, review, followups, supplemental=()):
+def check_handoff(selection, review, followups, supplemental=(), *, previous, removals=()):
     verified = check_review(selection, review)
     errors = list(verified['errors'])
     date = selection['analysis_date']
     items = followups['items']
     tracked = {row['code']: row for row in items}
+    old_items = previous.get('followups', previous)['items']
+    old = {row['code']: row for row in old_items}
     if len(tracked) != len(items):
         errors.append('跟踪表存在重复代码')
     if followups.get('updated_on') != date:
         errors.append('跟踪表更新日期与分析日不一致')
     required = {row['code']: row['decision']
                 for row in [*review.get('reviews', []), *supplemental]
-                if row.get('decision') in DECISIONS}
+                if row.get('decision') in DECISIONS
+                and (row['decision'] == '重点研究' or row.get('follow_up') is True)}
     missing = sorted(required.keys() - tracked.keys())
     for code in missing:
         errors.append(f'{code}: 逐图结论未登记到跟踪表')
@@ -457,8 +462,29 @@ def check_handoff(selection, review, followups, supplemental=()):
         entry = tracked[code]
         if entry.get('last_research_date') != date or entry.get('research_status') != required[code]:
             errors.append(f'{code}: 跟踪表复核日期或分流结论未同步')
-        if not str(entry.get('next_verification') or '').strip():
-            errors.append(f'{code}: 缺少下一交易日验证条件')
+    for code in sorted(tracked.keys() - old.keys() - required.keys()):
+        errors.append(f'{code}: 新增对象缺少重点或明确跟踪依据')
+    removed = {row['code']: row.get('reason') for row in removals}
+    if len(removed) != len(removals):
+        errors.append('移出记录存在重复代码')
+    for code in sorted(old.keys() - tracked.keys()):
+        if not str(removed.get(code) or '').strip():
+            errors.append(f'{code}: 移出跟踪表须记录原因')
+    for code in sorted(removed.keys() - (old.keys() - tracked.keys())):
+        errors.append(f'{code}: 移出记录与名单变更不符')
+    for code, entry in tracked.items():
+        for field in ('followup_reason', 'next_verification'):
+            if not str(entry.get(field) or '').strip():
+                errors.append(f'{code}: 缺少 {field}')
+        next_date = entry.get('next_review_trade_date')
+        try:
+            if normalize_date_arg(next_date) != next_date or next_date <= date:
+                raise ValueError('复核日期须晚于分析日')
+        except (TypeError, ValueError):
+            errors.append(f'{code}: 缺少有效的下次复核交易日')
+        prior_date = old.get(code, {}).get('next_review_trade_date')
+        if code in old and (not prior_date or prior_date <= date) and entry.get('last_research_date') != date:
+            errors.append(f'{code}: 已到期的跟踪任务尚未复核')
     return {'complete': not errors, 'errors': errors,
             'required_count': len(required), 'missing_codes': missing}
 
@@ -702,6 +728,8 @@ def main():
     handoff.add_argument('--selection', type=Path, required=True)
     handoff.add_argument('--review', type=Path, required=True)
     handoff.add_argument('--followups', type=Path, required=True)
+    handoff.add_argument('--previous-followups', type=Path, required=True)
+    handoff.add_argument('--removals', type=Path)
     handoff.add_argument('--supplemental-review', type=Path, action='append', default=[])
     args = parser.parse_args()
     if args.command in {'check-review', 'check-handoff'}:
@@ -709,7 +737,12 @@ def main():
         review = json.loads(args.review.read_text())
         if args.command == 'check-handoff':
             supplemental = [row for path in args.supplemental_review for row in json.loads(path.read_text())]
-            result = check_handoff(selection, review, json.loads(args.followups.read_text()), supplemental)
+            previous = json.loads(args.previous_followups.read_text())
+            removals = json.loads(args.removals.read_text()) if args.removals else []
+            if isinstance(removals, dict):
+                removals = removals['removals']
+            result = check_handoff(selection, review, json.loads(args.followups.read_text()), supplemental,
+                                   previous=previous, removals=removals)
         else:
             result = check_review(selection, review)
         print(json.dumps(result, ensure_ascii=False, indent=2))

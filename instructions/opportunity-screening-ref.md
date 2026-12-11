@@ -65,7 +65,7 @@
 
 ## 人工跨日跟踪记录
 
-- 写入日终跟踪表后，运行 `research_screening.py check-handoff --selection <preselection.json> --review <review_completed.json> --followups <当前跟踪表> [--supplemental-review <补充复核JSON>]`。补充复核有多个文件时重复传入。检查重点、条件观察、突破后跟踪和待核记录的代码、分流、复核日期及下一步验证。补充记录中的持仓交接沿持仓入口。日记中特别约定的观察对象须先写进补充复核记录，供同一检查覆盖。
+- 写入日终跟踪表后运行 `research_screening.py check-handoff --selection <preselection.json> --review <review_completed.json> --followups <当前跟踪表> --previous-followups <更新前快照> [--removals <移出记录JSON>] [--supplemental-review <补充复核JSON>]`。补充复核可重复传入。重点和显式填写 `follow_up: true` 的复核记录必须接续，其他新代码缺少上述依据时检查失败。现有任务字段为 `followup_reason`、`next_verification` 和 `next_review_trade_date`，复核日按实际交易日安排。到复核日仍保留的旧任务应更新 `last_research_date` 和下次复核日。移出记录为含 `code`、`reason` 的列表，只记录本次实际移出对象。历史快照可用 `followups` 包装格式。持仓交接记录移出原因并沿持仓入口管理。
 - 预筛包的 `followup_trigger_checks` 单列旧跟踪对象的同日 Quant 买点、Bloom 触发、Signal Plan 类型及资格限制。优先核对旧条件是否已满足，再决定升级或继续观察。
 
 `daily_research/current_research_followups.json`保存已明确的人工跟进对象，字段至少含代码/名称、来源、数据截至日、最后研究日、当前研究状态、延续假设、下一交易日验证、研究假设失效/降级依据及待核项。需要时补已核定的交易失效价/确认方式；未核定留空，研究条件不自动变持仓止损。

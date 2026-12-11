@@ -1,16 +1,64 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
   <defs>
-    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#1d2a3b"/>
-      <stop offset="1" stop-color="#10151f"/>
+    <linearGradient id="bg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1b2030"/>
+      <stop offset="54%" stop-color="#0d1017"/>
+      <stop offset="100%" stop-color="#07080b"/>
     </linearGradient>
-    <linearGradient id="rise" x1="17" y1="40" x2="48" y2="21" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#68c79a"/>
-      <stop offset="1" stop-color="#75c8e9"/>
+    <radialGradient id="glow-up" cx="72%" cy="20%" r="54%">
+      <stop offset="0%" stop-color="#f24957" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#f24957" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-bloom" cx="46%" cy="78%" r="56%">
+      <stop offset="0%" stop-color="#a855f7" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#3b82f6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="border" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.30"/>
+      <stop offset="50%" stop-color="#a855f7" stop-opacity="0.28"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.08"/>
+    </linearGradient>
+    <linearGradient id="petal-l" x1="8" y1="34" x2="32" y2="55" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#60a5fa"/>
+      <stop offset="58%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="petal-r" x1="56" y1="34" x2="32" y2="55" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#e879f9"/>
+      <stop offset="58%" stop-color="#a855f7"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="petal-m" x1="32" y1="35" x2="32" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f5d0fe"/>
+      <stop offset="45%" stop-color="#c084fc"/>
+      <stop offset="100%" stop-color="#7c3aed"/>
+    </linearGradient>
+    <linearGradient id="k1" x1="18" y1="29" x2="18" y2="41" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fecdd3"/>
+      <stop offset="100%" stop-color="#fb7185"/>
+    </linearGradient>
+    <linearGradient id="k2" x1="32" y1="21" x2="32" y2="36" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffa1af"/>
+      <stop offset="100%" stop-color="#f43f5e"/>
+    </linearGradient>
+    <linearGradient id="k3" x1="46" y1="13" x2="46" y2="33" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ff8596"/>
+      <stop offset="48%" stop-color="#f8495e"/>
+      <stop offset="100%" stop-color="#e11d48"/>
     </linearGradient>
   </defs>
-  <rect x="3" y="3" width="58" height="58" rx="14" fill="url(#bg)" stroke="#2b3a50" stroke-width="2"/>
-  <path d="M17 16v32M47 16v32" fill="none" stroke="#75c8e9" stroke-width="7" stroke-linecap="round"/>
-  <path d="M17 39l10-8 9 4 11-14" fill="none" stroke="url(#rise)" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="47" cy="21" r="4" fill="#ff6d75"/>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#bg)"/>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#glow-up)"/>
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#glow-bloom)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="14.25" fill="none" stroke="url(#border)" stroke-width="1.5"/>
+  <line x1="18" y1="26" x2="18" y2="45" stroke="#fecdd3" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="13.9" y="29.5" width="8.2" height="11" rx="2.4" fill="url(#k1)"/>
+  <line x1="32" y1="17.5" x2="32" y2="41" stroke="#ff94a4" stroke-width="2.6" stroke-linecap="round"/>
+  <rect x="27.9" y="21" width="8.2" height="15" rx="2.4" fill="url(#k2)"/>
+  <line x1="46" y1="9.5" x2="46" y2="38" stroke="#ff6b7e" stroke-width="2.8" stroke-linecap="round"/>
+  <rect x="41.9" y="13.5" width="8.2" height="19" rx="2.4" fill="url(#k3)"/>
+  <path d="M32 55.5 C18 54.5, 9.5 46, 8.8 36 C18.5 36.8, 26.8 44, 32 55.5 Z" fill="url(#petal-l)"/>
+  <path d="M32 55.5 C46 54.5, 54.5 46, 55.2 36 C45.5 36.8, 37.2 44, 32 55.5 Z" fill="url(#petal-r)"/>
+  <path d="M32 56 C24.6 49.6, 24.8 40.8, 32 36.2 C39.2 40.8, 39.4 49.6, 32 56 Z" fill="url(#petal-m)"/>
+  <path d="M32 38.4 C30.1 42.6, 30.1 48.4, 32 53.4" fill="none" stroke="#ffffff" stroke-opacity="0.28" stroke-width="1.2" stroke-linecap="round"/>
 </svg>

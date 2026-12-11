@@ -287,8 +287,13 @@ def run_dashboard_publish(date_yy):
     if result.returncode != 0:
         return result
     iso = datetime.strptime(date_yy, "%y%m%d").strftime("%Y-%m-%d")
-    commands = [
+    sync_result = run_command_with_retries(
         [sys.executable, "scripts/capital_observer.py", "sync-regime", "--date", iso],
+        label="资金观测板块阶段附挂",
+    )
+    if sync_result.returncode != 0:
+        print(f"[daily] ⚠ 资金观测板块阶段附挂失败 (exit {sync_result.returncode})，继续发布其余页面")
+    commands = [
         [sys.executable, "scripts/backtest.py", "--date", date_yy],
         [sys.executable, "scripts/dashboard_vcp.py", "--date", date_yy],
         [sys.executable, "scripts/dashboard_signals.py", "--date", date_yy, "--fetch-capital", "--max-mx-requests", "5"],

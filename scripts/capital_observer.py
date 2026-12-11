@@ -157,13 +157,33 @@ def calculate_turnover_candidates(
                WHERE snapshot_date=? AND industry_system='sw' AND LENGTH(industry_code)=5""",
             (snapshot,),
         )}
-        members = pd.read_sql_query(
-            """SELECT si.code,substr(si.sw_industry_code,1,5) AS sw_code,s.name
-               FROM stock_industries si JOIN securities s ON s.code=si.code
-               WHERE si.snapshot_date=? AND si.sw_industry_code IS NOT NULL""",
-            conn,
-            params=(snapshot,),
-        )
+        has_universe_table = bool(conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='universe_members'"
+        ).fetchone())
+        has_universe_snapshot = False
+        if has_universe_table:
+            has_universe_snapshot = bool(conn.execute(
+                "SELECT 1 FROM universe_members WHERE trade_date=? AND eligible=1 LIMIT 1",
+                (snapshot,),
+            ).fetchone())
+        if has_universe_snapshot:
+            members = pd.read_sql_query(
+                """SELECT si.code,substr(si.sw_industry_code,1,5) AS sw_code,s.name
+                   FROM stock_industries si
+                   JOIN securities s ON s.code=si.code
+                   JOIN universe_members u ON u.trade_date=si.snapshot_date AND u.code=si.code AND u.eligible=1
+                   WHERE si.snapshot_date=? AND si.sw_industry_code IS NOT NULL""",
+                conn,
+                params=(snapshot,),
+            )
+        else:
+            members = pd.read_sql_query(
+                """SELECT si.code,substr(si.sw_industry_code,1,5) AS sw_code,s.name
+                   FROM stock_industries si JOIN securities s ON s.code=si.code
+                   WHERE si.snapshot_date=? AND si.sw_industry_code IS NOT NULL""",
+                conn,
+                params=(snapshot,),
+            )
         placeholders = ",".join("?" for _ in dates)
         bars = pd.read_sql_query(
             f"SELECT code,trade_date,open,high,low,close,amount FROM daily_bars WHERE trade_date IN ({placeholders})",
@@ -543,6 +563,8 @@ def calculate_turnover_candidates(
         elif code in outflow_by_code:
             src = outflow_by_code[code]
             direction, state, score = "OUTFLOW", src["flow_state"], src["flow_score"]
+        elif not row["base_ok"]:
+            direction, state, score = "FILTERED", "QUALITY_FILTERED", None
         else:
             direction, state, score = "NEUTRAL", "NEUTRAL", None
         all_sectors[row["sw_name"]] = {
@@ -586,9 +608,20 @@ def calculate_sw_l2_flow_map(
     as_of: str,
     market_db_path: Path | str = MARKET_DB_PATH,
     config: dict | None = None,
+    *,
+    require_exact_date: bool = True,
 ) -> dict[str, dict]:
-    """Return full-market Layer-1 SW L2 volume/absorption flow keyed by sw_name (zero external calls)."""
-    return calculate_turnover_candidates(as_of, market_db_path=market_db_path, config=config)["all_sectors"]
+    """Return full-market Layer-1 SW L2 volume/absorption flow keyed by sw_name (zero external calls).
+
+    When require_exact_date is True (default for cross-module overlays), returns {} if the
+    shared market DB does not contain bars for the exact requested trade date, preventing
+    previous-day flow from being silently displayed as same-day data.
+    """
+    expected = normalize_date_arg(as_of)
+    result = calculate_turnover_candidates(expected, market_db_path=market_db_path, config=config)
+    if require_exact_date and result.get("trade_date") != expected:
+        return {}
+    return result["all_sectors"]
 
 
 def load_sw_l2_regime_map(

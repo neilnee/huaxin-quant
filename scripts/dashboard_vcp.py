@@ -61,8 +61,8 @@ SECTOR_DISPLAY_FIELDS = (
     "history_basis", "capital_flow",
 )
 CAPITAL_FLOW_DISPLAY_FIELDS = (
-    "flow_direction", "flow_state", "share_lift_5v20", "rel_cmf_5d",
-    "rel_pos_days_5d", "rel_neg_days_5d", "concentrated",
+    "trade_date", "base_ok", "flow_direction", "flow_state",
+    "share_lift_5v20", "rel_cmf_5d", "rel_pos_days_5d", "rel_neg_days_5d", "concentrated",
 )
 
 
@@ -126,7 +126,7 @@ def _load_sw_l2_capital_flow(run_date: str) -> dict[str, dict]:
         return {}
     try:
         from scripts.capital_observer import calculate_sw_l2_flow_map
-        return calculate_sw_l2_flow_map(run_date, market_db_path=MARKET_DATA_DB)
+        return calculate_sw_l2_flow_map(run_date, market_db_path=MARKET_DATA_DB, require_exact_date=True)
     except Exception:
         return {}
 
@@ -204,8 +204,9 @@ def load_industry_context(codes: list[str], run_date: str) -> dict[str, dict]:
     sw_l2_flow = _load_sw_l2_capital_flow(run_date)
     def _with_flow(name: str, sector_row: dict | None) -> dict:
         row = dict(sector_row or {})
-        if name and name in sw_l2_flow:
-            row["capital_flow"] = sw_l2_flow[name]
+        flow = sw_l2_flow.get(name) if name else None
+        if flow and flow.get("trade_date") == run_date:
+            row["capital_flow"] = flow
         return row
     date_yy = run_date.replace("-", "")[2:] if len(run_date.replace("-", "")) == 8 else run_date.replace("-", "")
     stock_path = MARKET_OUTPUT_DIR / f"stock_strength_{date_yy}.csv"

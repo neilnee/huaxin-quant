@@ -1788,7 +1788,11 @@ def _load_sw_l2_capital_flow(as_of: str, market_db_path: Path | str | None = Non
     """Read-only Layer-1 SW L2 turnover/absorption flow for dashboard overlay (zero external calls)."""
     try:
         from scripts.capital_observer import MARKET_DB_PATH, calculate_sw_l2_flow_map
-        return calculate_sw_l2_flow_map(as_of, market_db_path=market_db_path or MARKET_DB_PATH)
+        return calculate_sw_l2_flow_map(
+            as_of,
+            market_db_path=market_db_path or MARKET_DB_PATH,
+            require_exact_date=True,
+        )
     except Exception:
         return {}
 
@@ -1806,10 +1810,10 @@ def build_market_context(
     rankings = {}
     for kind in kinds:
         rows = [dict(row) for row in sectors if row["block_type"] == kind][:20]
-        if kind == "industry_sw_l2" and sw_l2_flow:
+        if kind == "industry_sw_l2":
             for row in rows:
                 flow = sw_l2_flow.get(row["block_name"])
-                row["capital_flow"] = dict(flow) if flow else None
+                row["capital_flow"] = dict(flow) if (flow and flow.get("trade_date") == as_of) else None
         rankings[kind] = rows
     selected = {(kind, row["block_name"]) for kind, rows in rankings.items() for row in rows}
     history = pd.read_sql_query("""SELECT trade_date,block_kind,block_name,rank_1,rank_20,rank_5,rank_pct_20,rank_pct_5,
@@ -1897,8 +1901,9 @@ def sync_capital_flow_context(as_of: str, market_db_path: Path | str | None = No
     rows = ((context.get("sector_rankings") or {}).get("industry_sw_l2") or [])
     for row in rows:
         flow = sw_l2_flow.get(row.get("block_name"))
-        row["capital_flow"] = dict(flow) if flow else None
-        if flow:
+        valid = bool(flow and flow.get("trade_date") == as_of)
+        row["capital_flow"] = dict(flow) if valid else None
+        if valid:
             attached += 1
     ctx_path.write_text(json.dumps(context, ensure_ascii=False, indent=2), encoding="utf-8")
     month_dir = DASHBOARD_DATA_DIR / f"20{stamp[:4]}"

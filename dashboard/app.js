@@ -286,7 +286,21 @@ function capitalSignedPct(value,digits=1){if(value==null)return"—";const n=Num
 function capitalSignedNum(value,digits=2){if(value==null)return"—";const n=Number(value);return `${n>0?"+":""}${n.toFixed(digits)}`;}
 function capitalShortDate(value){return value?String(value).slice(5):"—";}
 function capitalAmount(value){const n=Number(value);if(value==null||value===""||!Number.isFinite(n))return"—";const a=Math.abs(n);return a>=1e8?`${(n/1e8).toFixed(1)}亿`:a>=1e4?`${(n/1e4).toFixed(0)}万`:n.toFixed(0);}
-function capitalState(value,scope="",prefix=""){const labels={EARLY_INFLOW:"温和初显",STEADY_INFLOW:"持续承接",SURGE_INFLOW:"放量过热",DISTRIBUTION:"放量派发",RETREAT_OUTFLOW:"退潮失血",ACCELERATING:"流入加速",MIGRATING_IN:"明显流入",CONCENTRATED:"单股集中",NEUTRAL:"资金常态",NONE:"观察",INFLOW_ACCELERATING:"流入增强",INFLOW_PERSISTENT:"持续流入",INFLOW_WEAKENING:"流入减弱",BALANCED:"资金平衡",OUTFLOW_WEAKENING:"流出减弱",OUTFLOW_PERSISTENT:"持续流出",OUTFLOW_ACCELERATING:"流出增强",MAPPING_UNRELIABLE:"映射不足",INSUFFICIENT:"数据待补",ENHANCED:"成交放大",STABLE:scope==="margin"?"融资稳定":"成交正常",WEAKENED:"成交收缩",INFLOW:"主力流入",OUTFLOW:"主力流出",LEVERAGING:"融资增加",DELEVERAGING:"融资下降"};const tiers={EARLY_INFLOW:"tier-strong",STEADY_INFLOW:"tier-positive",SURGE_INFLOW:"tier-surge",DISTRIBUTION:"tier-negative",RETREAT_OUTFLOW:"tier-negative",ACCELERATING:"tier-strong",INFLOW_ACCELERATING:"tier-strong",MIGRATING_IN:"tier-positive",INFLOW_PERSISTENT:"tier-positive",INFLOW:"tier-positive",ENHANCED:"tier-positive",LEVERAGING:"tier-positive",INFLOW_WEAKENING:"tier-neutral",OUTFLOW_WEAKENING:"tier-neutral",BALANCED:"tier-neutral",NEUTRAL:"tier-neutral",NONE:"tier-neutral",STABLE:"tier-neutral",CONCENTRATED:"tier-neutral",OUTFLOW_PERSISTENT:"tier-negative",OUTFLOW_ACCELERATING:"tier-negative",OUTFLOW:"tier-negative",WEAKENED:"tier-negative",DELEVERAGING:"tier-negative",INSUFFICIENT:"tier-pending",MAPPING_UNRELIABLE:"tier-unreliable"};const text=labels[value]||value||"—";return `<span class="capital-state ${tiers[value]||"tier-pending"}">${esc(prefix?`${prefix}${text}`:text)}</span>`;}
+function capitalState(value,scope="",prefix=""){const labels={EARLY_INFLOW:"温和初显",STEADY_INFLOW:"持续承接",SURGE_INFLOW:"放量过热",DISTRIBUTION:"放量派发",RETREAT_OUTFLOW:"退潮失血",QUALITY_FILTERED:"门槛未过",ACCELERATING:"流入加速",MIGRATING_IN:"明显流入",CONCENTRATED:"单股集中",NEUTRAL:"资金常态",NONE:"观察",INFLOW_ACCELERATING:"流入增强",INFLOW_PERSISTENT:"持续流入",INFLOW_WEAKENING:"流入减弱",BALANCED:"资金平衡",OUTFLOW_WEAKENING:"流出减弱",OUTFLOW_PERSISTENT:"持续流出",OUTFLOW_ACCELERATING:"流出增强",MAPPING_UNRELIABLE:"映射不足",INSUFFICIENT:"数据待补",ENHANCED:"成交放大",STABLE:scope==="margin"?"融资稳定":"成交正常",WEAKENED:"成交收缩",INFLOW:"主力流入",OUTFLOW:"主力流出",LEVERAGING:"融资增加",DELEVERAGING:"融资下降"};const tiers={EARLY_INFLOW:"tier-strong",STEADY_INFLOW:"tier-positive",SURGE_INFLOW:"tier-surge",DISTRIBUTION:"tier-negative",RETREAT_OUTFLOW:"tier-negative",QUALITY_FILTERED:"tier-unreliable",ACCELERATING:"tier-strong",INFLOW_ACCELERATING:"tier-strong",MIGRATING_IN:"tier-positive",INFLOW_PERSISTENT:"tier-positive",INFLOW:"tier-positive",ENHANCED:"tier-positive",LEVERAGING:"tier-positive",INFLOW_WEAKENING:"tier-neutral",OUTFLOW_WEAKENING:"tier-neutral",BALANCED:"tier-neutral",NEUTRAL:"tier-neutral",NONE:"tier-neutral",STABLE:"tier-neutral",CONCENTRATED:"tier-neutral",OUTFLOW_PERSISTENT:"tier-negative",OUTFLOW_ACCELERATING:"tier-negative",OUTFLOW:"tier-negative",WEAKENED:"tier-negative",DELEVERAGING:"tier-negative",INSUFFICIENT:"tier-pending",MAPPING_UNRELIABLE:"tier-unreliable"};const text=labels[value]||value||"—";return `<span class="capital-state ${tiers[value]||"tier-pending"}">${esc(prefix?`${prefix}${text}`:text)}</span>`;}
+function capitalMainOrderIncomplete(mo){
+  const st=mo?.state;
+  return Boolean(mo&&mo.recent_3d_complete===false&&st&&st!=="MAPPING_UNRELIABLE"&&st!=="INSUFFICIENT");
+}
+function capitalMainOrderBadge(mo,prefix=""){
+  if(capitalMainOrderIncomplete(mo)){
+    const rawMap={INFLOW_ACCELERATING:"流入增强",INFLOW_PERSISTENT:"持续流入",INFLOW_WEAKENING:"流入减弱",BALANCED:"资金平衡",OUTFLOW_WEAKENING:"流出减弱",OUTFLOW_PERSISTENT:"持续流出",OUTFLOW_ACCELERATING:"流出增强"};
+    const rawTxt=rawMap[mo.state]||mo.state||"—";
+    const ratioTxt=mo.mean_3d_ratio!=null?`，已有均值 ${capitalSignedPct(mo.mean_3d_ratio)}`:"";
+    const tip=`截至观测日近3个交易日主力数据不完整（已有记录：${rawTxt}${ratioTxt}，最新日 ${mo.data_date||"待补"}），不参与排序调整`;
+    return `<span class="capital-state tier-pending" title="${esc(tip)}">${esc(prefix?`${prefix}近3日待补`:"近3日待补")}</span>`;
+  }
+  return capitalState(mo?.state,"main",prefix);
+}
 function capitalStockCheckReason(value){return {main_capital_confirmed:"主力流入确认",main_outflow_confirmed:"主力共振流出",main_capital_divergence:"主力背离警示",mapping_fallback:"映射降级验证",turnover_candidate:"候选全量验证"}[value]||"数据待补";}
 function capitalThresholdState(value){const tiers={温和初显:"tier-strong",早期潜伏:"tier-strong",持续承接:"tier-positive",放量过热:"tier-surge",放量加速:"tier-surge",放量派发:"tier-negative",退潮失血:"tier-negative",单股主导:"tier-surge",主力背离:"tier-negative",流入加速:"tier-strong",流入增强:"tier-strong",明显流入:"tier-positive",持续流入:"tier-positive",成交放大:"tier-positive",主力流入:"tier-positive",融资增加:"tier-positive",流入减弱:"tier-neutral",流出减弱:"tier-neutral",资金平衡:"tier-neutral",资金常态:"tier-neutral",成交正常:"tier-neutral",融资稳定:"tier-neutral",单股集中:"tier-neutral",持续流出:"tier-negative",流出增强:"tier-negative",成交收缩:"tier-negative",主力流出:"tier-negative",融资下降:"tier-negative",映射不足:"tier-unreliable",数据待补:"tier-pending"};return `<span class="capital-state ${tiers[value]||"tier-pending"}">${esc(value||"—")}</span>`;}
 function capitalEffectiveCapPct(row){
@@ -308,7 +322,14 @@ function capitalMarginIsConfirmedT1(stock,meta){
 }
 function buildSectorCapitalSynthesis(regime,flow){
   if(!flow)return null;
-  const st=flow.flow_state||flow.turnover_state||"NEUTRAL";
+  const st=(flow.base_ok===false||flow.flow_state==="QUALITY_FILTERED")?"QUALITY_FILTERED":(flow.flow_state||flow.turnover_state||"NEUTRAL");
+  if(st==="QUALITY_FILTERED"){
+    return {
+      tone:"neutral",
+      lead:"未过基础门禁",
+      detail:"该行业有效成分数、行情覆盖率或全A成交占比未达到基础观测门槛，不输出量价资金结论。",
+    };
+  }
   const flowName={EARLY_INFLOW:"温和初显",STEADY_INFLOW:"持续承接",SURGE_INFLOW:"放量过热",DISTRIBUTION:"放量派发",RETREAT_OUTFLOW:"退潮失血",NEUTRAL:"资金常态"}[st]||st;
   const hasRegime=Boolean(regime&&(regime.sector_phase||regime.rank_20!=null));
   const ready=!hasRegime?false:((regime.data_status||"READY")==="READY");
@@ -322,34 +343,34 @@ function buildSectorCapitalSynthesis(regime,flow){
   if(!ready){
     if(st==="STEADY_INFLOW"||st==="EARLY_INFLOW"){
       tone="info";lead=`量价${flowName}`;
-      detail="待同日市场板块阶段就绪后，可结合高低位置进一步对照观察。";
+      detail="待同日市场板块阶段就绪后，可结合所处强弱阶段进一步对照观察。";
     }else if(st==="SURGE_INFLOW"){
       tone="warn";lead="短期放量偏热";
       detail="情绪趋于一致，板块层面留意冲高分歧，不宜盲目追高后排。";
     }else if(st==="DISTRIBUTION"||st==="RETREAT_OUTFLOW"){
       tone="danger";lead=`量价${flowName}`;
-      detail="承接偏弱，若板块处于高位强势区需留意退潮风险。";
+      detail="承接偏弱，若板块处于强势区需留意退潮风险。";
     }else{
       tone="neutral";lead="量价常态";
       detail="暂未出现明显放量或撤离迹象。";
     }
   }else if(isStrong){
     if(st==="STEADY_INFLOW"){
-      tone="positive";lead="强势温和接力";
-      detail=`位于${phase}区且资金持续承接、暂未过热，相对更利于趋势延续，可留意板块内回踩或 VCP 结构个股。`;
+      tone="positive";lead="强势区温和接力";
+      detail=`位于${phase}强势区且资金持续承接、暂未过热，相对更利于趋势延续，可留意板块内回踩或 VCP 结构个股。`;
       if(Number.isFinite(healthLevel)&&healthLevel<=-1)detail+=" 阶段内部趋势略有降温，留意强弱分化。";
     }else if(st==="EARLY_INFLOW"){
-      tone="positive";lead="强势初现放量";
-      detail=`处于${phase}区且前期成交不算拥挤、近5日转向温和承接，可观察强弱与成交能否延续。`;
+      tone="positive";lead="强势区初现放量";
+      detail=`处于${phase}强势区且前期成交不算拥挤、近5日转向温和承接，可观察强弱与成交能否延续。`;
     }else if(st==="SURGE_INFLOW"){
-      tone="warn";lead="高位放量偏热";
+      tone="warn";lead="强势区放量偏热";
       detail=`${phase}区短期放量较急、筹码趋于一致，板块层面留意冲高分歧，不宜追高后排。`;
     }else if(st==="DISTRIBUTION"||st==="RETREAT_OUTFLOW"){
-      tone="danger";lead="高位资金走弱";
-      detail=`仍在${phase}区但量价触发${flowName}，短期分歧或退潮概率偏高，新增参与宜更谨慎。`;
+      tone="danger";lead="强势区资金走弱";
+      detail=`仍在${phase}强势区但量价触发${flowName}，短期分歧或退潮概率偏高，新增参与宜更谨慎。`;
     }else{
       tone="neutral";lead="强势区资金常态";
-      detail=`位于${phase}区但量价未见明显过热或撤离，偏常态轮动或缩量整固，按原有结构观察即可。`;
+      detail=`位于${phase}强势区但量价未见明显过热或撤离，偏常态轮动或缩量整固，按原有结构观察即可。`;
     }
   }else if(isFading){
     if(st==="STEADY_INFLOW"||st==="EARLY_INFLOW"){
@@ -367,19 +388,19 @@ function buildSectorCapitalSynthesis(regime,flow){
     }
   }else if(isWatch){
     if(st==="EARLY_INFLOW"){
-      tone="info";lead="低位温和初显";
+      tone="info";lead="观察区温和初显";
       detail=`尚处观察区（${rank20}），刚从平淡成交转向温和放量，可纳入观察雷达等待转强信号，快轮动时留意反复。`;
     }else if(st==="STEADY_INFLOW"){
-      tone="info";lead="非主线持续承接";
+      tone="info";lead="观察区持续承接";
       detail=`尚未进入强势区（${rank20}），但近期保持温和承接，可观察强度能否向「转强」演进。`;
     }else if(st==="SURGE_INFLOW"){
-      tone="warn";lead="非主线突发偏热";
+      tone="warn";lead="观察区突发偏热";
       detail=`尚未形成中期强势（${rank20}）但短期放量偏急，偏脉冲博弈特征，留意追高风险。`;
     }else if(st==="DISTRIBUTION"||st==="RETREAT_OUTFLOW"){
-      tone="neutral";lead="低位承接偏弱";
-      detail=`当前不在高位强势区（${rank20}），多偏局部抛压或震荡洗盘，警示程度弱于高位板块。`;
+      tone="neutral";lead="观察区承接偏弱";
+      detail=`当前不在强势区（${rank20}），多偏局部抛压或震荡洗盘，警示程度弱于强势区板块。`;
     }else{
-      tone="neutral";lead="位置与资金均处常态";
+      tone="neutral";lead="阶段与资金均处常态";
       detail="暂未出现明显量价异动，维持常规观察。";
     }
   }
@@ -519,7 +540,7 @@ function renderCapital() {
       const tbody = rows.map((row) => {
         const primaryMetric = isIn ? row.share_lift_5v20 : row.share_chg_5v5;
         const stateVal = row.flow_state || row.turnover_state;
-        return `<tr class="${row.sw_code === capitalSelectedCode ? "selected" : ""}" data-code="${esc(row.sw_code)}"><td class="cap-col-rank">#${row.rank}</td><td class="cap-col-name"><span class="cap-flow-name-inline"><b>${esc(row.sw_name)}</b>${capitalRowFlagsInline(row)}</span></td><td class="cap-col-state">${capitalState(stateVal, "turnover")}</td><td class="cap-col-lift ${cls(primaryMetric)}">${capitalSignedPct(primaryMetric)}</td><td class="cap-col-state">${capitalState(row.main_order?.state, "main")}</td></tr>`;
+        return `<tr class="${row.sw_code === capitalSelectedCode ? "selected" : ""}" data-code="${esc(row.sw_code)}"><td class="cap-col-rank">#${row.rank}</td><td class="cap-col-name"><span class="cap-flow-name-inline"><b>${esc(row.sw_name)}</b>${capitalRowFlagsInline(row)}</span></td><td class="cap-col-state">${capitalState(stateVal, "turnover")}</td><td class="cap-col-lift ${cls(primaryMetric)}">${capitalSignedPct(primaryMetric)}</td><td class="cap-col-state">${capitalMainOrderBadge(row.main_order)}</td></tr>`;
       }).join("") || `<tr><td colspan="5" class="muted">${emptyTxt}</td></tr>`;
       return `<section class="cap-list-block ${isIn ? "is-inflow" : "is-outflow"}" aria-label="${isIn ? "资金流入候选" : "资金流出警示"}"><div class="table-scroll"><table class="cap-flow-table"><thead><tr><th class="cap-col-rank">#</th><th class="cap-col-name">申万二级</th><th class="cap-col-state">${isIn ? "流入状态" : "警示状态"}</th><th class="cap-col-lift">${metricHead}</th><th class="cap-col-state">主力资金</th></tr></thead><tbody>${tbody}</tbody></table></div></section>`;
     };
@@ -591,6 +612,11 @@ function renderCapitalDetail(row, isV2 = false) {
   const regimeStripHtml = reg
     ? `<div class="cap-regime-strip"><div class="cap-regime-left"><span class="cap-regime-lbl">板块位置</span>${sectorPhaseTag(reg)}${sectorHealthTag(reg)}</div><div class="cap-regime-ranks"><span>20日 <b>#${reg.rank_20 ?? "—"}</b> <em class="${cls(reg.relative_strength_20)}">${fmtSignedRs(reg.relative_strength_20)}</em></span><i></i><span>5日 <b>#${reg.rank_5 ?? "—"}</b> <em class="${cls(reg.relative_strength_5)}">${fmtSignedRs(reg.relative_strength_5)}</em></span></div></div>`
     : `<div class="cap-regime-strip is-empty"><span class="cap-regime-lbl">板块位置</span><span class="muted">同日市场板块阶段待同步</span></div>`;
+  const moIncomplete = capitalMainOrderIncomplete(row.main_order);
+  const mainKpiLabel = moIncomplete ? "主力净流入 (近3日待补)" : "主力净流入(3日)";
+  const mainKpiSub = moIncomplete
+    ? `样本截至 ${esc(capitalShortDate(row.main_order?.data_date))}`
+    : `5日正 ${posDays}/5日`;
   $("capital-sector-detail").innerHTML = `
     <div class="cap-detail-head">
       <div class="cap-detail-title">
@@ -598,7 +624,7 @@ function renderCapitalDetail(row, isV2 = false) {
         <span class="cap-head-sep"></span>
         <div class="cap-detail-tags">
           ${capitalState(row.flow_state || row.turnover_state, "turnover", flowPrefix)}
-          ${capitalState(row.main_order?.state, "main", "主力：")}
+          ${capitalMainOrderBadge(row.main_order, "主力：")}
         </div>
       </div>
       <div class="cap-detail-verify"><b>${esc(capitalStockCheckReason(row.stock_check_reason))}</b><i>·</i><span>映射 ${esc(mapping.quality || "—")}</span></div>
@@ -609,7 +635,7 @@ function renderCapitalDetail(row, isV2 = false) {
         <div><span>${isOutflow ? "警示评分" : "流向评分"}</span><div class="cap-kpi-val-row"><b>${Number(row.flow_score ?? row.migration_score ?? 0).toFixed(1)}</b>${row.base_flow_score != null && row.base_flow_score !== row.flow_score ? `<small>原分 ${Number(row.base_flow_score).toFixed(1)}</small>` : ""}</div></div>
         <div><span>${isOutflow ? "5日份额环比" : "5日份额 vs 20日"}</span><div class="cap-kpi-val-row"><b class="${cls(isOutflow ? row.share_chg_5v5 : row.share_lift_5v20)}">${capitalSignedPct(isOutflow ? row.share_chg_5v5 : row.share_lift_5v20)}</b><small>vs 60日 ${capitalSignedPct(row.share_lift_5v60)}</small></div></div>
         <div><span class="cap-kpi-lbl">5日相对承接 (rCMF5)${relCmfHelpIcon("center")}</span><div class="cap-kpi-val-row"><b class="${cls(row.rel_cmf_5d)}">${capitalSignedNum(row.rel_cmf_5d, 2)}</b><small>当日 ${capitalSignedNum(row.rel_cmf_1d, 2)}</small></div></div>
-        <div><span>主力净流入(3日)</span><div class="cap-kpi-val-row"><b class="${cls(mainRatio)}">${capitalSignedPct(mainRatio)}</b><small>5日正 ${posDays}/5日</small></div></div>
+        <div><span>${mainKpiLabel}</span><div class="cap-kpi-val-row"><b class="${cls(mainRatio)}">${capitalSignedPct(mainRatio)}</b><small>${mainKpiSub}</small></div></div>
       </div>
     </div>
     <div class="cap-detail-split-v2">
@@ -948,7 +974,7 @@ function vcpDestructiveResetPanel(row){
   const daysOk=Number(checks.days_after_low)>=Number(checks.min_days_after_low||5);
   return `<section class="vcp-rebuild-panel ${ready?"ready":"pending"}"><div class="vcp-rebuild-head"><div><span>短期深跌重置</span><b>${esc(reset.peak_date||"—")} → ${esc(reset.low_date||"—")}</b></div><span class="vcp-rebuild-state">${ready?"趋势已重建":"趋势重建中"}</span></div><div class="vcp-rebuild-event"><div><span>高点收盘</span><b>${vcpNumber(reset.peak_close,2)}</b></div><div><span>低点收盘</span><b>${vcpNumber(reset.low_close,2)}</b></div><div><span>收盘回撤</span><b>${vcpNumber(reset.close_drawdown_pct,2)}%</b></div><div><span>下跌历时</span><b>${esc(reset.decline_days)} 日</b></div></div><h5>趋势重建条件</h5><div class="vcp-rebuild-checks">${vcpRebuildCheck("低点后时间",daysOk,`${checks.days_after_low??"—"}/${checks.min_days_after_low??5} 日`)}${vcpRebuildCheck("连续站上 MA60",checks.consecutive_closes_above_ma60===true,`${checks.required_consecutive_closes_above_ma60??3} 日`)}${vcpRebuildCheck("MA20 ≥ MA60",checks.ma20_above_ma60===true,checks.ma20_above_ma60===true?"满足":"等待")}${vcpRebuildCheck("MA60 斜率 ≥ 0",checks.ma60_slope_ok===true,vcpNumber(checks.ma60_slope,4))}</div><h5>重置后的候选收缩</h5><p>候选段仅用于观察；全部重建条件满足后，才允许作为新的正式 VCP 收缩。</p><div class="vcp-detail-table"><table><thead><tr><th>候选段</th><th>时间</th><th>收盘回撤</th><th>持续</th><th>段均量</th><th>确认状态</th></tr></thead><tbody>${vcpRebuildContractionRows(row)}</tbody></table></div></section>`;
 }
-renderVcpDetail=function(row){if(!row){$("vcp-detail").innerHTML="<p class='muted'>请选择一只结构标的</p>";return;}const metric=(label,value,extra="",tip="")=>`<div class="vcp-metric${extra?` ${extra}`:""}"${tip?` title="${esc(tip)}"`:""}><span>${label}</span><b>${value}</b></div>`,riskValues=Array.isArray(row.structure_risk_flags)?row.structure_risk_flags:String(row.structure_risk_flags||"").split(";"),flags=[...new Set(riskValues.filter(Boolean))].map(signalRiskLabel),contractions=Array.isArray(row.contractions)?row.contractions:[],extensions=Array.isArray(row.contraction_extensions)?row.contraction_extensions:[],standardCount=Number.isFinite(Number(row.contraction_count))?Number(row.contraction_count):contractions.length,extensionCount=extensions.length,terminalCount=extensions.filter(item=>item?.type==="TERMINAL_MICRO_CONTRACTION").length,resetCount=extensions.filter(item=>item?.type==="CONFIRMED_RESET_CONTRACTION").length,roundSummary=`${standardCount}标准+${terminalCount}末端${resetCount?`+${resetCount}重置`:""}`,roundTip=`标准收缩 ${standardCount} 轮 · 末端微收缩 ${terminalCount} 段${resetCount?` · 确认型重置 ${resetCount} 段`:""}`,extensionScore=Number(row.contraction_extension_score)||0,score=row.score_components||{},conditions=Array.isArray(row.structure_conditions)?row.structure_conditions:[],misses=Array.isArray(row.structure_misses)?row.structure_misses:[],sector=row.sector||{},cf=sector.capital_flow||null,cfOutflow=cf?.flow_direction==="OUTFLOW",sourceTone=["core","expansion","both","unknown"].includes(row.source_tone)?row.source_tone:"unknown",scoreItems=vcpStructureScoreItems(row),phaseHtml=sector.sector_phase?`${sectorPhaseTag(sector)} ${sectorHealthTag(sector)}`:sectorStateTag(sector.sector_state||"数据暂缺"),sectorBarHtml=row.sw_l2_name?(cf?`<section class="vcp-sector-card"><div class="vcp-sector-inline has-capital"><div class="vcp-sec-anchor"><span class="vcp-sec-label">所属板块</span><b>${esc(row.sw_l2_name)}</b></div><div class="vcp-sec-rows"><div class="vcp-sec-row"><div class="vcp-sector-tags"><span class="vcp-sec-sub-lbl">阶段</span>${phaseHtml}</div><div class="vcp-sec-cell"><span>20日排名</span><b>${sector.rank_20?`#${sector.rank_20}`:"—"}</b></div><div class="vcp-sec-cell" title="板块成分股20日中位涨跌幅 − 全A20日中位涨跌幅"><span>20日相对</span><b class="${cls(sector.relative_strength_20)}">${pct(sector.relative_strength_20)}</b></div></div><div class="vcp-sec-row is-capital"><div class="vcp-sector-tags"><span class="vcp-sec-sub-lbl">资金</span>${capitalState(cf.flow_state,"turnover")}${vcpSectorFlowHelpIcon(sector,cf)}${cf.concentrated?'<span class="capital-state tier-surge" title="Top1个股成交占比>45%，板块信号受单股影响较大">单股主导</span>':""}</div><div class="vcp-sec-cell" title="近5日全A成交占比相对前20日均值的变化幅度"><span>5日放量</span><b class="${cls(cf.share_lift_5v20)}">${capitalSignedPct(cf.share_lift_5v20)}</b></div><div class="vcp-sec-cell" title="${cfOutflow?`近5日中 ${cf.rel_neg_days_5d??0} 日相对承接弱于全A`:`近5日中 ${cf.rel_pos_days_5d??0} 日相对承接强于全A`}"><span class="sec-cap-metric">相对承接${relCmfHelpIcon("right",true)}</span><b class="${cls(cf.rel_cmf_5d)}">${capitalSignedNum(cf.rel_cmf_5d,2)} <small>(${cfOutflow?(cf.rel_neg_days_5d??0):(cf.rel_pos_days_5d??0)}/5日)</small></b></div></div></div></div></section>`:`<section class="vcp-sector-card"><div class="vcp-sector-inline"><div class="vcp-sec-left"><span class="vcp-sec-label">所属板块</span><b>${esc(row.sw_l2_name)}</b><div class="vcp-sector-tags">${phaseHtml}</div></div><div class="vcp-sec-right"><span>20日排名 <b>${sector.rank_20?`#${sector.rank_20}`:"—"}</b></span><i></i><span title="板块成分股20日中位涨跌幅 − 全A20日中位涨跌幅">20日相对强度 <b class="${cls(sector.relative_strength_20)}">${pct(sector.relative_strength_20)}</b></span></div></div></section>`):`<section class="vcp-sector-card"><div class="vcp-sector-inline"><span class="muted">申万二级分类暂缺</span></div></section>`;$("vcp-detail").innerHTML=`<div class="vcp-detail-head"><div class="vcp-detail-title"><h3>${esc(row.name)}</h3>${row.code?`<button type="button" class="detail-code-copy" data-copy-code="${esc(row.code)}" title="点击复制代码" aria-label="复制股票代码 ${esc(row.code)}"><span class="detail-code-text">${esc(row.code)}</span><span class="detail-code-icon" aria-hidden="true"><svg class="icon-copy" viewBox="0 0 16 16" fill="none"><rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1.7" stroke="currentColor" stroke-width="1.35"/><path d="M3.6 10.6H3.3A1.5 1.5 0 0 1 1.8 9.1V3.3A1.5 1.5 0 0 1 3.3 1.8h5.8a1.5 1.5 0 0 1 1.5 1.5v.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><svg class="icon-check" viewBox="0 0 16 16" fill="none"><path d="M3.2 8.4 6.4 11.6 12.8 4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="detail-code-status" aria-live="polite">已复制</span></button>`:""}</div><div class="signal-primary-tags">${vcpStatus(row.bloom_status)}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div></div><section class="vcp-core-deck"><div class="vcp-metrics">${metric("结构阶段",esc(row.model2_stage||"—"))}${metric("结构评分",vcpNumber(row.structure_score,0),"is-score")}${metric("收缩轮次",roundSummary,"",roundTip)}${metric("5/20量比",`${vcpNumber(row.volume_dry_up,2)}x`,"","5日均量 ÷ 20日均量（<0.80x 缩量，>1.00x 放量）")}</div></section>${sectorBarHtml}${vcpStructureChart(row)}${vcpImpulsePanel(row)}<section class="vcp-deck-card vcp-contractions-card"><div class="vcp-deck-head"><span class="vcp-deck-title">收缩与量能</span><span class="vcp-deck-sub">${esc(row.volume_pattern||"—")} · 5/20量比 ${vcpNumber(row.volume_dry_up,2)}x</span></div><div class="vcp-contraction-summary"><div class="summary-standard"><span>标准收缩</span><b>${standardCount} 轮</b><small>决定结构轮数与阶段</small></div><div class="summary-extension"><span>扩展收缩</span><b>${extensionCount} 轮</b><small>增强结构质量${extensionScore?` · +${vcpNumber(extensionScore,0)}分`:""}</small></div></div><div class="vcp-detail-table vcp-contraction-table"><table><thead><tr><th>段类型</th><th>时间</th><th>收盘回撤</th><th>持续天数</th><th>段均量</th><th>低点收复</th><th>量价说明</th></tr></thead><tbody>${vcpContractionRows(row)}</tbody></table></div><p class="vcp-deck-footnote">按时间排列 · 段均量为该段日均成交量，低点收复为低点后反弹幅度；扩展段不计入标准轮数</p></section><section class="vcp-deck-card vcp-score-card"><div class="vcp-deck-head"><span class="vcp-deck-title">结构评分依据</span><span class="vcp-deck-score">${vcpNumber(row.structure_score,0)} 分</span></div><div class="vcp-score-grid">${scoreItems}</div><div class="vcp-score-notes">${vcpStructureScoreEvidence(row)}<p class="vcp-evidence"><b>成立证据：</b>${esc(conditions.join("；")||"—")}</p><p class="vcp-evidence muted"><b>待改善：</b>${esc(misses.join("；")||"无")}</p></div></section><section class="vcp-deck-card vcp-watch-card"><div class="vcp-deck-head"><span class="vcp-deck-title">观察与风险</span></div><div class="vcp-watch-body"><p class="vcp-watch-main">${esc(row.watch_reason||"—")}</p>${row.next_watch_point?`<p class="vcp-watch-next">${esc(row.next_watch_point)}</p>`:""}${flags.length?`<div class="vcp-flags">${flags.map(flag=>`<span>${esc(flag)}</span>`).join("")}</div>`:""}${row.llm_insight?`<div class="vcp-llm-block"><span class="vcp-deck-title">Bloom 解读</span><p class="vcp-llm-insight">${esc(row.llm_insight)}</p></div>`:""}</div></section>`;};
+renderVcpDetail=function(row){if(!row){$("vcp-detail").innerHTML="<p class='muted'>请选择一只结构标的</p>";return;}const metric=(label,value,extra="",tip="")=>`<div class="vcp-metric${extra?` ${extra}`:""}"${tip?` title="${esc(tip)}"`:""}><span>${label}</span><b>${value}</b></div>`,riskValues=Array.isArray(row.structure_risk_flags)?row.structure_risk_flags:String(row.structure_risk_flags||"").split(";"),flags=[...new Set(riskValues.filter(Boolean))].map(signalRiskLabel),contractions=Array.isArray(row.contractions)?row.contractions:[],extensions=Array.isArray(row.contraction_extensions)?row.contraction_extensions:[],standardCount=Number.isFinite(Number(row.contraction_count))?Number(row.contraction_count):contractions.length,extensionCount=extensions.length,terminalCount=extensions.filter(item=>item?.type==="TERMINAL_MICRO_CONTRACTION").length,resetCount=extensions.filter(item=>item?.type==="CONFIRMED_RESET_CONTRACTION").length,roundSummary=`${standardCount}标准+${terminalCount}末端${resetCount?`+${resetCount}重置`:""}`,roundTip=`标准收缩 ${standardCount} 轮 · 末端微收缩 ${terminalCount} 段${resetCount?` · 确认型重置 ${resetCount} 段`:""}`,extensionScore=Number(row.contraction_extension_score)||0,score=row.score_components||{},conditions=Array.isArray(row.structure_conditions)?row.structure_conditions:[],misses=Array.isArray(row.structure_misses)?row.structure_misses:[],sector=row.sector||{},rawCf=sector.capital_flow||null,vcpRunDate=vcpContext?.meta?.run_date||"",cf=(rawCf&&(!rawCf.trade_date||!vcpRunDate||rawCf.trade_date===vcpRunDate))?rawCf:null,cfState=(cf&&(cf.base_ok===false||cf.flow_state==="QUALITY_FILTERED"))?"QUALITY_FILTERED":cf?.flow_state,cfOutflow=cf?.flow_direction==="OUTFLOW",sourceTone=["core","expansion","both","unknown"].includes(row.source_tone)?row.source_tone:"unknown",scoreItems=vcpStructureScoreItems(row),phaseHtml=sector.sector_phase?`${sectorPhaseTag(sector)} ${sectorHealthTag(sector)}`:sectorStateTag(sector.sector_state||"数据暂缺"),sectorBarHtml=row.sw_l2_name?(cf?`<section class="vcp-sector-card"><div class="vcp-sector-inline has-capital"><div class="vcp-sec-anchor"><span class="vcp-sec-label">所属板块</span><b>${esc(row.sw_l2_name)}</b></div><div class="vcp-sec-rows"><div class="vcp-sec-row"><div class="vcp-sector-tags"><span class="vcp-sec-sub-lbl">阶段</span>${phaseHtml}</div><div class="vcp-sec-cell"><span>20日排名</span><b>${sector.rank_20?`#${sector.rank_20}`:"—"}</b></div><div class="vcp-sec-cell" title="板块成分股20日中位涨跌幅 − 全A20日中位涨跌幅"><span>20日相对</span><b class="${cls(sector.relative_strength_20)}">${pct(sector.relative_strength_20)}</b></div></div><div class="vcp-sec-row is-capital"><div class="vcp-sector-tags"><span class="vcp-sec-sub-lbl">资金</span>${capitalState(cfState,"turnover")}${vcpSectorFlowHelpIcon(sector,cf)}${cf.concentrated?'<span class="capital-state tier-surge" title="Top1个股成交占比>45%，板块信号受单股影响较大">单股主导</span>':""}</div><div class="vcp-sec-cell" title="近5日全A成交占比相对前20日均值的变化幅度"><span>5日放量</span><b class="${cls(cf.share_lift_5v20)}">${capitalSignedPct(cf.share_lift_5v20)}</b></div><div class="vcp-sec-cell" title="${cfOutflow?`近5日中 ${cf.rel_neg_days_5d??0} 日相对承接弱于全A`:`近5日中 ${cf.rel_pos_days_5d??0} 日相对承接强于全A`}"><span class="sec-cap-metric">相对承接${relCmfHelpIcon("right",true)}</span><b class="${cls(cf.rel_cmf_5d)}">${capitalSignedNum(cf.rel_cmf_5d,2)} <small>(${cfOutflow?(cf.rel_neg_days_5d??0):(cf.rel_pos_days_5d??0)}/5日)</small></b></div></div></div></div></section>`:`<section class="vcp-sector-card"><div class="vcp-sector-inline"><div class="vcp-sec-left"><span class="vcp-sec-label">所属板块</span><b>${esc(row.sw_l2_name)}</b><div class="vcp-sector-tags">${phaseHtml}</div></div><div class="vcp-sec-right"><span>20日排名 <b>${sector.rank_20?`#${sector.rank_20}`:"—"}</b></span><i></i><span title="板块成分股20日中位涨跌幅 − 全A20日中位涨跌幅">20日相对强度 <b class="${cls(sector.relative_strength_20)}">${pct(sector.relative_strength_20)}</b></span></div></div></section>`):`<section class="vcp-sector-card"><div class="vcp-sector-inline"><span class="muted">申万二级分类暂缺</span></div></section>`;$("vcp-detail").innerHTML=`<div class="vcp-detail-head"><div class="vcp-detail-title"><h3>${esc(row.name)}</h3>${row.code?`<button type="button" class="detail-code-copy" data-copy-code="${esc(row.code)}" title="点击复制代码" aria-label="复制股票代码 ${esc(row.code)}"><span class="detail-code-text">${esc(row.code)}</span><span class="detail-code-icon" aria-hidden="true"><svg class="icon-copy" viewBox="0 0 16 16" fill="none"><rect x="5.2" y="5.2" width="8.3" height="8.3" rx="1.7" stroke="currentColor" stroke-width="1.35"/><path d="M3.6 10.6H3.3A1.5 1.5 0 0 1 1.8 9.1V3.3A1.5 1.5 0 0 1 3.3 1.8h5.8a1.5 1.5 0 0 1 1.5 1.5v.3" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/></svg><svg class="icon-check" viewBox="0 0 16 16" fill="none"><path d="M3.2 8.4 6.4 11.6 12.8 4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="detail-code-status" aria-live="polite">已复制</span></button>`:""}</div><div class="signal-primary-tags">${vcpStatus(row.bloom_status)}<span class="signal-source-pill source-${sourceTone}">来源 · ${esc(row.source_label||"待确认")}</span></div></div><section class="vcp-core-deck"><div class="vcp-metrics">${metric("结构阶段",esc(row.model2_stage||"—"))}${metric("结构评分",vcpNumber(row.structure_score,0),"is-score")}${metric("收缩轮次",roundSummary,"",roundTip)}${metric("5/20量比",`${vcpNumber(row.volume_dry_up,2)}x`,"","5日均量 ÷ 20日均量（<0.80x 缩量，>1.00x 放量）")}</div></section>${sectorBarHtml}${vcpStructureChart(row)}${vcpImpulsePanel(row)}<section class="vcp-deck-card vcp-contractions-card"><div class="vcp-deck-head"><span class="vcp-deck-title">收缩与量能</span><span class="vcp-deck-sub">${esc(row.volume_pattern||"—")} · 5/20量比 ${vcpNumber(row.volume_dry_up,2)}x</span></div><div class="vcp-contraction-summary"><div class="summary-standard"><span>标准收缩</span><b>${standardCount} 轮</b><small>决定结构轮数与阶段</small></div><div class="summary-extension"><span>扩展收缩</span><b>${extensionCount} 轮</b><small>增强结构质量${extensionScore?` · +${vcpNumber(extensionScore,0)}分`:""}</small></div></div><div class="vcp-detail-table vcp-contraction-table"><table><thead><tr><th>段类型</th><th>时间</th><th>收盘回撤</th><th>持续天数</th><th>段均量</th><th>低点收复</th><th>量价说明</th></tr></thead><tbody>${vcpContractionRows(row)}</tbody></table></div><p class="vcp-deck-footnote">按时间排列 · 段均量为该段日均成交量，低点收复为低点后反弹幅度；扩展段不计入标准轮数</p></section><section class="vcp-deck-card vcp-score-card"><div class="vcp-deck-head"><span class="vcp-deck-title">结构评分依据</span><span class="vcp-deck-score">${vcpNumber(row.structure_score,0)} 分</span></div><div class="vcp-score-grid">${scoreItems}</div><div class="vcp-score-notes">${vcpStructureScoreEvidence(row)}<p class="vcp-evidence"><b>成立证据：</b>${esc(conditions.join("；")||"—")}</p><p class="vcp-evidence muted"><b>待改善：</b>${esc(misses.join("；")||"无")}</p></div></section><section class="vcp-deck-card vcp-watch-card"><div class="vcp-deck-head"><span class="vcp-deck-title">观察与风险</span></div><div class="vcp-watch-body"><p class="vcp-watch-main">${esc(row.watch_reason||"—")}</p>${row.next_watch_point?`<p class="vcp-watch-next">${esc(row.next_watch_point)}</p>`:""}${flags.length?`<div class="vcp-flags">${flags.map(flag=>`<span>${esc(flag)}</span>`).join("")}</div>`:""}${row.llm_insight?`<div class="vcp-llm-block"><span class="vcp-deck-title">Bloom 解读</span><p class="vcp-llm-insight">${esc(row.llm_insight)}</p></div>`:""}</div></section>`;};
 const renderVcpDetailWithSummary = renderVcpDetail;
 renderVcpDetail = function (row) {
   renderVcpDetailWithSummary(row);
@@ -1942,7 +1968,11 @@ function renderDetail(row) {
     return `<tr><td>${point.trade_date}</td><td>#${point.rank_20}</td><td>#${point.rank_5}</td><td>${esc(phaseTxt)}</td><td>${esc(sectorHealthText(point))}</td></tr>`;
   }).join("") || "<tr><td colspan='5' class='muted'>历史积累中</td></tr>";
 
-  const cf = currentKind === "industry_sw_l2" ? row.capital_flow : null;
+  const hasCfKey = currentKind === "industry_sw_l2" && Object.prototype.hasOwnProperty.call(row, "capital_flow");
+  const rawCf = currentKind === "industry_sw_l2" ? row.capital_flow : null;
+  const runDate = context?.meta?.run_date || "";
+  const cf = (rawCf && (!rawCf.trade_date || !runDate || rawCf.trade_date === runDate)) ? rawCf : null;
+  const cfState = (cf && (cf.base_ok === false || cf.flow_state === "QUALITY_FILTERED")) ? "QUALITY_FILTERED" : cf?.flow_state;
   const syn = cf ? buildSectorCapitalSynthesis(row, cf) : null;
   const cfOutflow = cf?.flow_direction === "OUTFLOW";
   const capFlowBlock = (cf && syn)
@@ -1950,7 +1980,7 @@ function renderDetail(row) {
         <div class="sec-cap-top">
           <div class="sec-cap-title">
             <p class="sec-sub-title">量价资金</p>
-            ${capitalState(cf.flow_state, "turnover")}
+            ${capitalState(cfState, "turnover")}
             ${cf.concentrated ? '<span class="capital-state tier-surge" title="Top1个股成交占比>45%，板块信号受单股影响较大">单股主导</span>' : ""}
           </div>
           <div class="sec-cap-nums">
@@ -1963,7 +1993,7 @@ function renderDetail(row) {
         </div>
         <p class="sec-cap-body"><strong class="syn-lead tone-${esc(syn.tone)}">${esc(syn.lead)}</strong>：${esc(syn.detail)}</p>
       </section>`
-    : "";
+    : (hasCfKey ? `<section class="sec-capital-section"><div class="sec-cap-top"><div class="sec-cap-title"><p class="sec-sub-title">量价资金</p>${capitalState("INSUFFICIENT", "turnover")}</div><div class="sec-cap-nums"><span class="muted">当日日线量价数据待补</span></div></div></section>` : "");
 
   $("sector-detail").innerHTML = `
     <div class="sec-detail-head">

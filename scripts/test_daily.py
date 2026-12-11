@@ -227,6 +227,26 @@ class DailyCapitalWorkflowTests(unittest.TestCase):
             [sys.executable, "scripts/capital_observer.py", "sync-regime", "--date", "2026-08-10"],
         )
 
+    def test_dashboard_publish_continues_when_sync_regime_fails(self):
+        ok = type("Result", (), {"returncode": 0})()
+        fail = type("Result", (), {"returncode": 1})()
+        with (
+            patch.object(daily, "run_market_publish", return_value=ok),
+            patch.object(daily, "run_command_with_retries", side_effect=[fail, ok, ok, ok]) as retry_cmd,
+        ):
+            result = daily.run_dashboard_publish(self.DATE)
+        self.assertEqual(result.returncode, 0)
+        scripts_called = [call.args[0][1] for call in retry_cmd.call_args_list]
+        self.assertEqual(
+            scripts_called,
+            [
+                "scripts/capital_observer.py",
+                "scripts/backtest.py",
+                "scripts/dashboard_vcp.py",
+                "scripts/dashboard_signals.py",
+            ],
+        )
+
     def test_idempotent_command_retries_once(self):
         failed = type("Result", (), {"returncode": 1})()
         success = type("Result", (), {"returncode": 0})()

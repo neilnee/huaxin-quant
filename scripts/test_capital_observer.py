@@ -378,6 +378,48 @@ class CapitalObserverTests(unittest.TestCase):
         self.assertIsNone(flow_map["缩量洗盘"]["flow_score"])
         self.assertEqual(flow_map["退潮失血"]["flow_state"], "RETREAT_OUTFLOW")
 
+    def test_sw_l2_flow_map_requires_exact_trade_date_by_default(self):
+        # Latest bar in test DB is 2026-06-30; requesting a missing future date must NOT silently return 2026-06-30
+        self.assertEqual(calculate_sw_l2_flow_map("2026-07-03", self.db_path, self.config), {})
+        # Explicit opt-out still allows fallback when desired
+        fallback = calculate_sw_l2_flow_map("2026-07-03", self.db_path, self.config, require_exact_date=False)
+        self.assertIn("潜伏流入", fallback)
+        self.assertEqual(fallback["潜伏流入"]["trade_date"], "2026-06-30")
+
+    def test_sw_l2_flow_map_marks_base_gate_failures_as_quality_filtered(self):
+        # Set X1003's latest-day bars to zero amount for 2 of 4 members -> coverage 50% < 90% -> base_ok=False
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE daily_bars SET amount=0.0 WHERE code IN ('000009','000010') AND trade_date='2026-06-30'")
+        conn.commit()
+        conn.close()
+        flow_map = calculate_sw_l2_flow_map("2026-06-30", self.db_path, self.config)
+        self.assertFalse(flow_map["缩量洗盘"]["base_ok"])
+        self.assertEqual(flow_map["缩量洗盘"]["flow_direction"], "FILTERED")
+        self.assertEqual(flow_map["缩量洗盘"]["flow_state"], "QUALITY_FILTERED")
+
+    def test_universe_members_excludes_non_eligible_st_from_coverage_denominator(self):
+        conn = sqlite3.connect(self.db_path)
+        conn.execute(
+            "CREATE TABLE universe_members(trade_date TEXT, code TEXT, eligible INTEGER, exclusion_reason TEXT)"
+        )
+        # Mark all 20 existing stocks as eligible=1 on snapshot 2026-06-30
+        for idx in range(1, 21):
+            conn.execute("INSERT INTO universe_members VALUES('2026-06-30', ?, 1, NULL)", (f"{idx:06d}",))
+        # Add 2 ST stocks (eligible=0, no daily bars) to X1001; without filtering, coverage would drop to 4/6 = 66.7% < 90%
+        for st_code in ("090001", "090002"):
+            conn.execute("INSERT INTO securities VALUES(?, ?)", (st_code, f"ST{st_code}"))
+            conn.execute("INSERT INTO stock_industries VALUES('2026-06-30', ?, 'X100101')", (st_code,))
+            conn.execute("INSERT INTO universe_members VALUES('2026-06-30', ?, 0, 'ST')", (st_code,))
+        conn.commit()
+        conn.close()
+
+        result = calculate_turnover_candidates("2026-06-30", self.db_path, self.config)
+        x1 = next(row for row in result["inflow_candidates"] if row["sw_code"] == "X1001")
+        self.assertEqual(x1["member_count"], 4)
+        self.assertEqual(x1["effective_members"], 4)
+        self.assertEqual(x1["data_coverage"], 1.0)
+        self.assertTrue(result["all_sectors"]["潜伏流入"]["base_ok"])
+
     def test_attach_sector_regime_overlays_read_only_without_mutating_scores(self):
         regime_db = Path(self.tempdir.name) / "market_regime.sqlite"
         conn = sqlite3.connect(regime_db)

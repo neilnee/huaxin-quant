@@ -321,6 +321,21 @@ def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_d
         records.append(row)
     chart_codes = [r['code'] for r in records
                    if r['code'] in original and r['route'] != 'HOLDING_REVIEW'] + sector_order + mainline_order
+    trigger_checks = []
+    for code, prior in followups.items():
+        if code in held or prior.get('research_status') not in DECISIONS:
+            continue
+        setup = (quant.get(code) or {}).get('setup_signal')
+        bloom_row = bloom.get(code) or {}
+        status = bloom_row.get('bloom_status')
+        if setup not in BUY_SIGNALS and bloom_row.get('bloom_signal') != 'SETUP_TRIGGER' and status != 'TRIGGERED':
+            continue
+        trigger_checks.append({
+            'code': code, 'prior_verification': prior.get('next_verification'),
+            'quant_setup_signal': setup, 'bloom_status': status,
+            'signal_plan_types': [row.get('signal_type') for row in plans.get(code, [])],
+            'regular_exclusion': excluded(code),
+        })
     return {
         'version': VERSION, 'analysis_date': analysis_date, 'signal_schema': signal_schema,
         'purpose': '量化预筛的看图对象，不是研究重点、买点或交易授权',
@@ -340,6 +355,7 @@ def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_d
                    'universe': len(universe)},
         'rps': rps, 'sector_supplement': sector_audit, 'mainline_supplement': mainline_audit,
         'capital_context': capital_context,
+        'followup_trigger_checks': sorted(trigger_checks, key=lambda row: order(row['code'])),
         'pool_missing_quant': sorted(pool - set(quant)),
         'chart_review_codes': chart_codes,
         'holding_review_codes': sorted(selected & held),
@@ -419,6 +435,32 @@ def check_review(selection, review):
                 errors.append(f"{row['code']}: 低分提前须解释与未选高分对象的比较依据")
     return {'complete': not errors and not pending, 'errors': errors,
             'pending_codes': pending, 'focus_codes': [r['code'] for r in focuses]}
+
+
+def check_handoff(selection, review, followups, supplemental=()):
+    verified = check_review(selection, review)
+    errors = list(verified['errors'])
+    date = selection['analysis_date']
+    items = followups['items']
+    tracked = {row['code']: row for row in items}
+    if len(tracked) != len(items):
+        errors.append('跟踪表存在重复代码')
+    if followups.get('updated_on') != date:
+        errors.append('跟踪表更新日期与分析日不一致')
+    required = {row['code']: row['decision']
+                for row in [*review.get('reviews', []), *supplemental]
+                if row.get('decision') in DECISIONS}
+    missing = sorted(required.keys() - tracked.keys())
+    for code in missing:
+        errors.append(f'{code}: 逐图结论未登记到跟踪表')
+    for code in sorted(required.keys() & tracked.keys()):
+        entry = tracked[code]
+        if entry.get('last_research_date') != date or entry.get('research_status') != required[code]:
+            errors.append(f'{code}: 跟踪表复核日期或分流结论未同步')
+        if not str(entry.get('next_verification') or '').strip():
+            errors.append(f'{code}: 缺少下一交易日验证条件')
+    return {'complete': not errors, 'errors': errors,
+            'required_count': len(required), 'missing_codes': missing}
 
 
 def _csv_rows(path):
@@ -656,9 +698,20 @@ def main():
     check = commands.add_parser('check-review')
     check.add_argument('--selection', type=Path, required=True)
     check.add_argument('--review', type=Path, required=True)
+    handoff = commands.add_parser('check-handoff')
+    handoff.add_argument('--selection', type=Path, required=True)
+    handoff.add_argument('--review', type=Path, required=True)
+    handoff.add_argument('--followups', type=Path, required=True)
+    handoff.add_argument('--supplemental-review', type=Path, action='append', default=[])
     args = parser.parse_args()
-    if args.command == 'check-review':
-        result = check_review(json.loads(args.selection.read_text()), json.loads(args.review.read_text()))
+    if args.command in {'check-review', 'check-handoff'}:
+        selection = json.loads(args.selection.read_text())
+        review = json.loads(args.review.read_text())
+        if args.command == 'check-handoff':
+            supplemental = [row for path in args.supplemental_review for row in json.loads(path.read_text())]
+            result = check_handoff(selection, review, json.loads(args.followups.read_text()), supplemental)
+        else:
+            result = check_review(selection, review)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result['complete'] else 2
     data = load_inputs(Path(PROJECT_ROOT), normalize_date_arg(args.date), args.followups,

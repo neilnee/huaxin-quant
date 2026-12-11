@@ -712,7 +712,7 @@ def write_package(selection, output):
                              if isinstance(row[k], (dict, list)) else row[k] for k in fields})
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
     prepare = commands.add_parser('prepare')
@@ -731,7 +731,7 @@ def main():
     handoff.add_argument('--previous-followups', type=Path, required=True)
     handoff.add_argument('--removals', type=Path)
     handoff.add_argument('--supplemental-review', type=Path, action='append', default=[])
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.command in {'check-review', 'check-handoff'}:
         selection = json.loads(args.selection.read_text())
         review = json.loads(args.review.read_text())

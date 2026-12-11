@@ -28,6 +28,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
 
@@ -313,7 +314,7 @@ def run_ai_daily_report(date_yy):
     )
 
 
-def verify_pipeline_outputs(date_yy):
+def verify_pipeline_outputs(date_yy, *, strategy_conn=None):
     """Confirm every downstream module published the requested date."""
     root = Path(PROJECT_ROOT)
     month_dir = root / "dashboard" / "data" / f"20{date_yy[:4]}"
@@ -333,7 +334,8 @@ def verify_pipeline_outputs(date_yy):
     ]
     missing = [str(path.relative_to(root)) for path in required if not path.exists()]
     expected_date = datetime.strptime(date_yy, "%y%m%d").strftime("%Y-%m-%d")
-    with connect_strategy_db() as strategy_conn:
+    connection = nullcontext(strategy_conn) if strategy_conn is not None else connect_strategy_db()
+    with connection as strategy_conn:
         if expected_date not in document_dates(strategy_conn, "quant"):
             missing.append(f"策略库缺少 Quant 日快照:{expected_date}")
         pending_tracking = pool_tracking_pending_count(strategy_conn, expected_date)

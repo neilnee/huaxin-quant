@@ -298,7 +298,7 @@ python3 scripts/init_runtime.py
 
 ## 验证与运行健康
 
-离线执行 `.venv/bin/python scripts/check.py`，覆盖语法、单元测试、策略 JSON、JavaScript 和 Git 空白。该检查不请求行情，不验证当前策略盈利能力。
+使用 `.venv/bin/python scripts/harness.py --help` 查看工程核验入口。源码变更运行 `repository`，核对已发布的每日产物运行 `daily --date YYYY-MM-DD`。盘后人工研究按独立流程运行逐图与跟踪交接检查。 [核验范围与接入规则](instructions/engineering-harness.md)
 
 总状态为 degraded 时先查看具体阶段与原因：启用后的解释降级、财务旁路缺失、打开面板失败均不等于核心信号失败。总状态为 done 时仍须阅读资金 partial、Quant 失败与复权状态；市场 LLM 是当前正式日流程硬门禁，此处不把拟议的健康分层改进写成已生效行为。
 

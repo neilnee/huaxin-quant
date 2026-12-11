@@ -65,6 +65,8 @@
 
 ## 人工跨日跟踪记录
 
+- 正式发布统一用 `.venv/bin/python scripts/harness.py research-publish --selection <预筛包> --review <逐图记录> --followups <草稿> --previous-followups <更新前基线> --reason <本次变更原因>`。补充复核和移出参数沿下述交接检查。先保存分析日笔记。入口检查正式表与基线一致，通过后保存修订快照，再原子替换正式表；随后更新历史索引。校验失败时从源记录修正，正式表保持原版本。
+
 - 写入日终跟踪表后运行 `harness.py research-handoff --selection <preselection.json> --review <review_completed.json> --followups <当前跟踪表> --previous-followups <更新前快照> [--removals <移出记录JSON>] [--supplemental-review <补充复核JSON>]`。补充复核可重复传入。重点和显式填写 `follow_up: true` 的复核记录必须接续，其他新代码缺少上述依据时检查失败。现有任务字段为 `followup_reason`、`next_verification` 和 `next_review_trade_date`，复核日按实际交易日安排。到复核日仍保留的旧任务应更新 `last_research_date` 和下次复核日。移出记录为含 `code`、`reason` 的列表，只记录本次实际移出对象。历史快照可用 `followups` 包装格式。持仓交接记录移出原因并沿持仓入口管理。
 - 预筛包的 `followup_trigger_checks` 单列旧跟踪对象的同日 Quant 买点、Bloom 触发、Signal Plan 类型及资格限制。优先核对旧条件是否已满足，再决定升级或继续观察。
 

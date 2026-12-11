@@ -11,11 +11,17 @@ sys.path.insert(0, str(Path(os.path.abspath(__file__)).parents[1]))
 
 from scripts import check, daily, research_screening
 from scripts.data.strategy_data_store import DB_PATH
+from scripts.io_utils import LockBusyError
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("check", choices=("repository", "daily", "research-review", "research-handoff"))
+    research_commands = {
+        "research-review": "check-review",
+        "research-handoff": "check-handoff",
+        "research-publish": "publish-handoff",
+    }
+    parser.add_argument("check", choices=("repository", "daily", *research_commands))
     parser.add_argument("options", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.check == "repository":
@@ -31,9 +37,8 @@ def main(argv=None):
                 conn.row_factory = sqlite3.Row
                 return 0 if daily.verify_pipeline_outputs(date, strategy_conn=conn) else 2
 
-        command = "check-review" if args.check == "research-review" else "check-handoff"
-        return research_screening.main([command, *args.options])
-    except (OSError, ValueError, KeyError, sqlite3.Error) as error:
+        return research_screening.main([research_commands[args.check], *args.options])
+    except (OSError, ValueError, KeyError, sqlite3.Error, LockBusyError) as error:
         print(f"[harness] {args.check} 检查失败：{error}", file=sys.stderr)
         return 2
 

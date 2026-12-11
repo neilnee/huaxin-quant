@@ -11,11 +11,14 @@ import sqlite3
 import sys
 from collections import defaultdict
 from contextlib import closing
+from datetime import datetime
 from math import isfinite, prod
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from scripts.io_utils import FileLock, atomic_write_json, atomic_write_text
 from scripts.research_rps import select_pool_rps
 from scripts.shared import PROJECT_ROOT, expected_trade_date, normalize_date_arg
 
@@ -489,6 +492,52 @@ def check_handoff(selection, review, followups, supplemental=(), *, previous, re
             'required_count': len(required), 'missing_codes': missing}
 
 
+def publish_handoff(root, selection, draft, previous, removals, reason, review_files):
+    """Publish an already-validated research draft against the current baseline."""
+    date = selection['analysis_date']
+    if normalize_date_arg(date) != date or not reason.strip():
+        raise ValueError('发布需要有效分析日及变更原因')
+    note = Path('daily_research') / f'{date}.md'
+    if not (root / note).read_text(encoding='utf-8').strip():
+        raise ValueError('当日研究笔记为空')
+    baseline = previous.get('followups', previous)
+    current = root / 'daily_research/current_research_followups.json'
+    folder = root / 'daily_research/followup_history' / date
+    lock = root / '.tmp/locks/research-followups.lock'
+    with FileLock(lock, blocking=False, purpose=f'research-publish:{date}'):
+        before = current.read_bytes()
+        current_data = json.loads(before)
+        snapshots = sorted(folder.glob('[0-9][0-9][0-9].json'))
+        latest = json.loads(snapshots[-1].read_bytes()) if snapshots else {}
+        published = latest.get('record_type') == 'harness_publication' and latest.get('followups') == draft
+        if published and current_data == draft:
+            return snapshots[-1]
+        if current_data != baseline:
+            raise ValueError('正式跟踪表已变动，请以当前版本重新核对交接')
+        baseline_hash = hashlib.sha256(before).hexdigest()
+        serialized = json.dumps(draft, ensure_ascii=False, indent=2, allow_nan=False) + '\n'
+        if published and latest.get('previous_current_sha256') == baseline_hash:
+            target = snapshots[-1]
+        else:
+            revision = int(snapshots[-1].stem) + 1 if snapshots else 1
+            target = folder / f'{revision:03d}.json'
+            atomic_write_json(target, {
+                'research_date': date, 'revision': revision,
+                'captured_at': datetime.now(ZoneInfo('Asia/Shanghai')).isoformat(timespec='seconds'),
+                'record_type': 'harness_publication', 'change_reason': reason,
+                'source_current_table': str(current.relative_to(root)),
+                'previous_current_sha256': baseline_hash,
+                'current_table_sha256': hashlib.sha256(serialized.encode()).hexdigest(),
+                'source_note': str(note),
+                'source_review_files': [os.path.relpath(path, root) for path in review_files],
+                'removals': removals, 'followups': draft,
+            })
+        if current.read_bytes() != before:
+            raise ValueError('正式跟踪表在发布期间已变动，请重新核对交接')
+        atomic_write_text(current, serialized)
+        return target
+
+
 def _csv_rows(path):
     with path.open(encoding='utf-8-sig', newline='') as f:
         return list(csv.DictReader(f))
@@ -724,25 +773,33 @@ def main(argv=None):
     check = commands.add_parser('check-review')
     check.add_argument('--selection', type=Path, required=True)
     check.add_argument('--review', type=Path, required=True)
-    handoff = commands.add_parser('check-handoff')
-    handoff.add_argument('--selection', type=Path, required=True)
-    handoff.add_argument('--review', type=Path, required=True)
-    handoff.add_argument('--followups', type=Path, required=True)
-    handoff.add_argument('--previous-followups', type=Path, required=True)
-    handoff.add_argument('--removals', type=Path)
-    handoff.add_argument('--supplemental-review', type=Path, action='append', default=[])
+    for command in ('check-handoff', 'publish-handoff'):
+        handoff = commands.add_parser(command)
+        handoff.add_argument('--selection', type=Path, required=True)
+        handoff.add_argument('--review', type=Path, required=True)
+        handoff.add_argument('--followups', type=Path, required=True)
+        handoff.add_argument('--previous-followups', type=Path, required=True)
+        handoff.add_argument('--removals', type=Path)
+        handoff.add_argument('--supplemental-review', type=Path, action='append', default=[])
+        if command == 'publish-handoff':
+            handoff.add_argument('--reason', required=True)
     args = parser.parse_args(argv)
-    if args.command in {'check-review', 'check-handoff'}:
+    if args.command in {'check-review', 'check-handoff', 'publish-handoff'}:
         selection = json.loads(args.selection.read_text())
         review = json.loads(args.review.read_text())
-        if args.command == 'check-handoff':
+        if args.command != 'check-review':
             supplemental = [row for path in args.supplemental_review for row in json.loads(path.read_text())]
             previous = json.loads(args.previous_followups.read_text())
             removals = json.loads(args.removals.read_text()) if args.removals else []
             if isinstance(removals, dict):
                 removals = removals['removals']
-            result = check_handoff(selection, review, json.loads(args.followups.read_text()), supplemental,
+            draft = json.loads(args.followups.read_text())
+            result = check_handoff(selection, review, draft, supplemental,
                                    previous=previous, removals=removals)
+            if args.command == 'publish-handoff' and result['complete']:
+                snapshot = publish_handoff(Path(PROJECT_ROOT), selection, draft, previous,
+                                           removals, args.reason, [args.review, *args.supplemental_review])
+                result['snapshot'] = str(snapshot)
         else:
             result = check_review(selection, review)
         print(json.dumps(result, ensure_ascii=False, indent=2))

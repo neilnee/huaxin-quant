@@ -226,7 +226,8 @@ def select_sector_supplement(sector_history, pool, strengths, quant, existing, e
 def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_date,
                        signal_schema=None,
                        followups=None, deferred_codes=(), extra_codes=(), held_codes=(),
-                       risk_rules=None, provenance=None, sector_history=None, mainline=None):
+                       risk_rules=None, provenance=None, sector_history=None, mainline=None,
+                       capital_context=None):
     pool, held = set(pool_codes), set(held_codes)
     followups, risk_rules = followups or {}, risk_rules or {}
     deferred, extra = set(deferred_codes), set(extra_codes)
@@ -338,6 +339,7 @@ def build_preselection(pool_codes, strengths, quant, bloom, plans, *, analysis_d
                    'chart_review': len(chart_codes), 'maintenance': len(universe - selected),
                    'universe': len(universe)},
         'rps': rps, 'sector_supplement': sector_audit, 'mainline_supplement': mainline_audit,
+        'capital_context': capital_context,
         'pool_missing_quant': sorted(pool - set(quant)),
         'chart_review_codes': chart_codes,
         'holding_review_codes': sorted(selected & held),
@@ -500,6 +502,45 @@ def load_mainline(root, date, context_path):
         return {'status': 'UNAVAILABLE', 'reason': f'当日主线读取失败: {exc}'}
 
 
+def load_capital_context(path, date):
+    """Attach same-session sector evidence for manual review."""
+    context = {'date': date, 'source': str(path), 'status': 'missing', 'sectors': {}}
+    try:
+        archive = json.loads(path.read_bytes())
+    except FileNotFoundError:
+        return context
+    except (OSError, ValueError):
+        return dict(context, status='unreadable')
+    if not isinstance(archive, dict):
+        return dict(context, status='unsupported')
+    meta = archive.get('meta') or {}
+    if meta.get('trade_date') != date:
+        return dict(context, status='date_mismatch')
+    if meta.get('strategy_version') != 'capital_observer_v2':
+        return dict(context, status='unsupported')
+    context['status'] = meta.get('status') or 'unknown'
+    fields = ('flow_direction', 'flow_state', 'share_lift_5v20', 'share_lift_5v60',
+              'rel_cmf_5d', 'breadth_5d', 'top1_concentration', 'concentrated',
+              'data_coverage')
+    for key in ('inflow_sectors', 'outflow_sectors'):
+        for sector in archive.get(key) or []:
+            if sector.get('trade_date') != date or not sector.get('sw_name'):
+                continue
+            main = sector.get('main_order') or {}
+            quality = (sector.get('mapping') or {}).get('quality')
+            confirmed = (quality in {'high', 'usable'} and main.get('data_date') == date
+                         and main.get('recent_3d_complete') is True)
+            context['sectors'][sector['sw_name']] = {
+                **{field: sector.get(field) for field in fields},
+                'mapping_quality': quality,
+                'main_order_data_date': main.get('data_date'),
+                'main_order_recent_3d_complete': main.get('recent_3d_complete'),
+                'main_order_confirmed': confirmed,
+                'main_order_state': main.get('state') if confirmed else None,
+            }
+    return context
+
+
 def load_inputs(root, date, followups_path=None, deferred_codes=None, extra_codes=()):
     suffix = date.replace('-', '')[2:]
     pool_path = root / f'pool/pool_{suffix}.csv'
@@ -512,6 +553,10 @@ def load_inputs(root, date, followups_path=None, deferred_codes=None, extra_code
     mainline_path = root / f'market/data/market_context_{suffix}.json'
     if mainline_path.is_file():
         files.append(mainline_path)
+    capital_path = root / f'capital/capital_observer_{suffix}.json'
+    capital_context = load_capital_context(capital_path, date)
+    if capital_context['status'] not in {'missing', 'unreadable'}:
+        files.append(capital_path)
     followups_data = {}
     if followups_path.is_file():
         files.append(followups_path)
@@ -570,7 +615,7 @@ def load_inputs(root, date, followups_path=None, deferred_codes=None, extra_code
         'signal_schema': documents['signal_plan']['schema_name'],
         'analysis_date': date, 'followups': followups, 'deferred_codes': deferred,
         'extra_codes': extra_codes, 'held_codes': held, 'risk_rules': risk,
-        'sector_history': sector_history, 'mainline': mainline,
+        'sector_history': sector_history, 'mainline': mainline, 'capital_context': capital_context,
         'provenance': {'documents': documents, 'followups_updated_on': followups_data.get('updated_on'),
                        'sector_history_sha256': fingerprint(sector_history),
                        'mainline_sha256': fingerprint(mainline),

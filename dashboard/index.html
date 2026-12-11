@@ -34,14 +34,14 @@
         <div class="section-heading capital-sector-head">
           <div>
             <p class="section-label cap-live-eyebrow">SECTOR CAPITAL FLOW</p>
-            <h2 class="cap-hero-title">二级行业资金候选</h2>
+            <h2 class="cap-hero-title">二级行业资金流向</h2>
           </div>
           <div class="cap-head-right">
             <span id="capital-scan-meta" class="cap-scan-meta"></span>
-            <p id="capital-note">最多8个；点击行业查看成交额前5只核心个股</p>
+            <p id="capital-note">流入/流出双侧各最多6个；点击行业查看核心个股</p>
           </div>
         </div>
-        <div class="capital-layout"><div class="table-scroll"><table id="capital-sector-table"></table></div><aside id="capital-sector-detail" class="capital-detail"></aside></div>
+        <div class="capital-layout"><div id="capital-sector-lists" class="capital-sector-lists"><div class="table-scroll"><table id="capital-sector-table"></table></div></div><aside id="capital-sector-detail" class="capital-detail"></aside></div>
       </section>
       <details class="panel guide-drawer capital-guide-drawer">
         <summary class="guide-drawer-summary">
@@ -54,8 +54,8 @@
         <div class="guide-drawer-body">
           <div id="capital-thresholds"></div>
           <div class="capital-guide-block">
-            <p class="sec-sub-title">资金口径说明 <span>资金状态与价格强弱保持独立</span></p>
-            <div class="capital-guide-grid"><article><h3>成交额流入</h3><p>通达信全量行情计算二级行业成交额占全A比例，观察近3日提升、持续性、放量股票占比和集中度；它不等于净流入。</p></article><article><h3>主力资金</h3><p>只对映射为 high/usable 的候选调用妙想；板块层不汇总融资数据，也不因成交活跃直接推断主力资金流入。</p></article><article><h3>个股验证</h3><p>每个确认行业取成交额前5只，一次查询个股主力资金与融资资金；三种状态分别呈现，不强制合成。</p></article></div>
+            <p class="sec-sub-title">资金口径说明 <span>对齐 5/20/60 日大周期 · 独立于市场板块排名</span></p>
+            <div class="capital-guide-grid"><article><h3>双向成交额流向与相对承接</h3><p>通达信全量行情计算二级行业 5 日份额相对 20/60 日基线的变化，并叠加单股权重封顶（≤25%）且剥离大盘的相对收盘承接（rCMF），100% 互斥拆分为流入候选与流出警示。</p></article><article><h3>板块主力资金与背离联动</h3><p>优先对流入与流出两侧映射为 high/usable 的行业调用妙想板块主力；若流入榜出现主力持续流出则自动降权置底标为“主力背离”，高位放量加速叠加主力强流入则提示拥挤。</p></article><article><h3>核心个股验证与日期口径</h3><p>每个入选行业取成交额前 5 只股票查询主力与融资资金；主力为当日口径，两融通常滞后 1 个交易日（T-1），界面保留实际日期，不混作同一时点。</p></article></div>
           </div>
         </div>
       </details>

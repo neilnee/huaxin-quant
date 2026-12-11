@@ -276,73 +276,227 @@ async function loadCapital(date) {
   } catch (error) {
     if (activeModule !== "capital" || $("date-select").value !== date) return;
     if ($("capital-scan-meta")) $("capital-scan-meta").textContent = "当前日期尚未发布资金观测数据";
-    $("capital-sector-table").innerHTML = "";
+    if ($("capital-sector-lists")) $("capital-sector-lists").innerHTML = "";
     $("capital-sector-detail").innerHTML = `<p class="muted">${esc(error.message)}</p>`;
     renderCapitalEtf();
   }
 }
 function capitalPct(value,digits=1){return value==null?"—":`${(Number(value)*100).toFixed(digits)}%`;}
+function capitalSignedPct(value,digits=1){if(value==null)return"—";const n=Number(value)*100;return `${n>0?"+":""}${n.toFixed(digits)}%`;}
+function capitalSignedNum(value,digits=2){if(value==null)return"—";const n=Number(value);return `${n>0?"+":""}${n.toFixed(digits)}`;}
+function capitalShortDate(value){return value?String(value).slice(5):"—";}
 function capitalAmount(value){const n=Number(value);if(value==null||value===""||!Number.isFinite(n))return"—";const a=Math.abs(n);return a>=1e8?`${(n/1e8).toFixed(1)}亿`:a>=1e4?`${(n/1e4).toFixed(0)}万`:n.toFixed(0);}
-function capitalState(value,scope=""){const labels={ACCELERATING:"流入加速",MIGRATING_IN:"明显流入",CONCENTRATED:"单股集中",NEUTRAL:"无明显流入",INFLOW_ACCELERATING:"流入增强",INFLOW_PERSISTENT:"持续流入",INFLOW_WEAKENING:"流入减弱",BALANCED:"资金平衡",OUTFLOW_WEAKENING:"流出减弱",OUTFLOW_PERSISTENT:"持续流出",OUTFLOW_ACCELERATING:"流出增强",MAPPING_UNRELIABLE:"映射不足",INSUFFICIENT:"数据待补",ENHANCED:"成交放大",STABLE:scope==="margin"?"融资稳定":"成交正常",WEAKENED:"成交收缩",INFLOW:"主力流入",OUTFLOW:"主力流出",LEVERAGING:"融资增加",DELEVERAGING:"融资下降"};const tiers={ACCELERATING:"tier-strong",INFLOW_ACCELERATING:"tier-strong",MIGRATING_IN:"tier-positive",INFLOW_PERSISTENT:"tier-positive",INFLOW:"tier-positive",ENHANCED:"tier-positive",LEVERAGING:"tier-positive",INFLOW_WEAKENING:"tier-neutral",OUTFLOW_WEAKENING:"tier-neutral",BALANCED:"tier-neutral",NEUTRAL:"tier-neutral",STABLE:"tier-neutral",CONCENTRATED:"tier-neutral",OUTFLOW_PERSISTENT:"tier-negative",OUTFLOW_ACCELERATING:"tier-negative",OUTFLOW:"tier-negative",WEAKENED:"tier-negative",DELEVERAGING:"tier-negative",INSUFFICIENT:"tier-pending",MAPPING_UNRELIABLE:"tier-unreliable"};return `<span class="capital-state ${tiers[value]||"tier-pending"}">${esc(labels[value]||value||"—")}</span>`;}
-function capitalStockCheckReason(value){return {main_capital_confirmed:"主力资金确认",mapping_fallback:"映射降级验证",turnover_candidate:"候选全量验证"}[value]||"数据待补";}
-function capitalThresholdState(value){const tiers={流入加速:"tier-strong",流入增强:"tier-strong",明显流入:"tier-positive",持续流入:"tier-positive",成交放大:"tier-positive",主力流入:"tier-positive",融资增加:"tier-positive",流入减弱:"tier-neutral",流出减弱:"tier-neutral",资金平衡:"tier-neutral",成交正常:"tier-neutral",融资稳定:"tier-neutral",单股集中:"tier-neutral",持续流出:"tier-negative",流出增强:"tier-negative",成交收缩:"tier-negative",主力流出:"tier-negative",融资下降:"tier-negative",映射不足:"tier-unreliable",数据待补:"tier-pending"};return `<span class="capital-state ${tiers[value]||"tier-pending"}">${esc(value||"—")}</span>`;}
+function capitalState(value,scope="",prefix=""){const labels={EARLY_INFLOW:"早期潜伏",STEADY_INFLOW:"持续承接",SURGE_INFLOW:"放量加速",DISTRIBUTION:"放量派发",RETREAT_OUTFLOW:"退潮失血",ACCELERATING:"流入加速",MIGRATING_IN:"明显流入",CONCENTRATED:"单股集中",NEUTRAL:"无明显流入",NONE:"观察",INFLOW_ACCELERATING:"流入增强",INFLOW_PERSISTENT:"持续流入",INFLOW_WEAKENING:"流入减弱",BALANCED:"资金平衡",OUTFLOW_WEAKENING:"流出减弱",OUTFLOW_PERSISTENT:"持续流出",OUTFLOW_ACCELERATING:"流出增强",MAPPING_UNRELIABLE:"映射不足",INSUFFICIENT:"数据待补",ENHANCED:"成交放大",STABLE:scope==="margin"?"融资稳定":"成交正常",WEAKENED:"成交收缩",INFLOW:"主力流入",OUTFLOW:"主力流出",LEVERAGING:"融资增加",DELEVERAGING:"融资下降"};const tiers={EARLY_INFLOW:"tier-strong",STEADY_INFLOW:"tier-positive",SURGE_INFLOW:"tier-surge",DISTRIBUTION:"tier-negative",RETREAT_OUTFLOW:"tier-negative",ACCELERATING:"tier-strong",INFLOW_ACCELERATING:"tier-strong",MIGRATING_IN:"tier-positive",INFLOW_PERSISTENT:"tier-positive",INFLOW:"tier-positive",ENHANCED:"tier-positive",LEVERAGING:"tier-positive",INFLOW_WEAKENING:"tier-neutral",OUTFLOW_WEAKENING:"tier-neutral",BALANCED:"tier-neutral",NEUTRAL:"tier-neutral",NONE:"tier-neutral",STABLE:"tier-neutral",CONCENTRATED:"tier-neutral",OUTFLOW_PERSISTENT:"tier-negative",OUTFLOW_ACCELERATING:"tier-negative",OUTFLOW:"tier-negative",WEAKENED:"tier-negative",DELEVERAGING:"tier-negative",INSUFFICIENT:"tier-pending",MAPPING_UNRELIABLE:"tier-unreliable"};const text=labels[value]||value||"—";return `<span class="capital-state ${tiers[value]||"tier-pending"}">${esc(prefix?`${prefix}${text}`:text)}</span>`;}
+function capitalStockCheckReason(value){return {main_capital_confirmed:"主力流入确认",main_outflow_confirmed:"主力共振流出",main_capital_divergence:"主力背离警示",mapping_fallback:"映射降级验证",turnover_candidate:"候选全量验证"}[value]||"数据待补";}
+function capitalThresholdState(value){const tiers={早期潜伏:"tier-strong",持续承接:"tier-positive",放量加速:"tier-surge",放量派发:"tier-negative",退潮失血:"tier-negative",单股主导:"tier-surge",主力背离:"tier-negative",流入加速:"tier-strong",流入增强:"tier-strong",明显流入:"tier-positive",持续流入:"tier-positive",成交放大:"tier-positive",主力流入:"tier-positive",融资增加:"tier-positive",流入减弱:"tier-neutral",流出减弱:"tier-neutral",资金平衡:"tier-neutral",成交正常:"tier-neutral",融资稳定:"tier-neutral",单股集中:"tier-neutral",持续流出:"tier-negative",流出增强:"tier-negative",成交收缩:"tier-negative",主力流出:"tier-negative",融资下降:"tier-negative",映射不足:"tier-unreliable",数据待补:"tier-pending"};return `<span class="capital-state ${tiers[value]||"tier-pending"}">${esc(value||"—")}</span>`;}
+function capitalRowFlagsInline(row){
+  const flags=[];
+  if(row.main_divergence)flags.push('<span class="cap-flag is-danger" title="量价偏强但板块主力持续/加速流出，已降权置底">背离</span>');
+  if(row.main_outflow_confirmed)flags.push('<span class="cap-flag is-danger" title="板块主力同步持续/加速流出">共振</span>');
+  if(row.crowded_warning)flags.push('<span class="cap-flag is-warn" title="放量加速叠加主力持续流入，留意短线拥挤">拥挤</span>');
+  if(row.concentrated)flags.push('<span class="cap-flag is-warn" title="Top1个股成交占比>45%，承接已封顶25%并扣分">单股</span>');
+  return flags.join("");
+}
+function buildCapitalNarrative(row){
+  const isOutflow=row.flow_direction==="OUTFLOW";
+  const st=row.flow_state||row.turnover_state;
+  const mo=row.main_order||{}, moState=mo.state||"INSUFFICIENT";
+  const lift20=capitalSignedPct(row.share_lift_5v20), lift60=capitalSignedPct(row.share_lift_5v60), chg5=capitalSignedPct(row.share_chg_5v5);
+  const rcmf5=capitalSignedNum(row.rel_cmf_5d,2), br5=capitalPct(row.breadth_5d??row.breadth);
+  const posDays=Number(row.rel_pos_days_5d??0), negDays=Number(row.rel_neg_days_5d??0);
+  const points=[];
+  if(!isOutflow){
+    const stageDesc={
+      EARLY_INFLOW:`近5日成交占比相对前20日提升 ${lift20}（高于60日稳态 ${lift60}），此前20日未处拥挤区，属于温和放量吸筹的<b>早期潜伏</b>线索；5日相对承接 ${rcmf5}（${posDays}/5日跑赢大盘承接），扩散度 ${br5}。`,
+      STEADY_INFLOW:`此前已处于活跃区间，近5日份额较前20日 ${lift20}、维持在60日稳态 ${lift60} 上方，5日相对承接 ${rcmf5}（${posDays}/5日占优）、扩散度 ${br5}，属于活跃方向的<b>持续资金承接</b>。`,
+      SURGE_INFLOW:`近5日份额相对20日大增 ${lift20}（相对60日 ${lift60}），5日相对承接 ${rcmf5}、扩散度 ${br5}，资金已进入<b>放量加速/高换手</b>阶段，节奏偏快。`,
+    }[st]||`近5日份额较前20日变化 ${lift20}，相对承接 ${rcmf5}。`;
+    points.push(`<b>量价流向：</b>${stageDesc}`);
+  }else{
+    const outDesc={
+      DISTRIBUTION:`近5日份额仍高于60日稳态 ${lift60}（环比 ${chg5}），但5日相对承接跌至 ${rcmf5}（${negDays}/5日弱于大盘），呈现高位高换手但收盘承接偏弱的<b>放量派发</b>特征。`,
+      RETREAT_OUTFLOW:`此前处于高于60日基线的活跃区，近5日份额环比明显回落 ${chg5}，且相对承接降至 ${rcmf5}（${negDays}/5日为负），属于资金撤离叠加走弱的<b>退潮失血</b>（已排除缩量正承接洗盘）。`,
+    }[st]||`近5日份额环比 ${chg5}，相对承接 ${rcmf5}。`;
+    points.push(`<b>流出信号：</b>${outDesc}`);
+  }
+  const moRatio=capitalSignedPct(mo.mean_3d_ratio), moPos=Number(mo.positive_days_5d??0);
+  const moMap={
+    INFLOW_ACCELERATING:st==="SURGE_INFLOW"
+      ?`板块主力近3日净流入 ${moRatio} 且继续增强（${moPos}/5日为正）；叠加放量加速，资金一致性已高，<b>需留意短线情绪拥挤与分歧</b>。`
+      :`板块主力近3日净流入 ${moRatio} 且继续增强（${moPos}/5日为正），盘口大单与日线承接形成共振。`,
+    INFLOW_PERSISTENT:st==="SURGE_INFLOW"
+      ?`板块主力近3日持续净流入 ${moRatio}（${moPos}/5日为正）；高位放量阶段需防范一致过热后的兑现。`
+      :`板块主力近3日持续净流入 ${moRatio}（${moPos}/5日为正），盘口大单同步确认资金进场。`,
+    INFLOW_WEAKENING:`板块主力近3日均值仍为正（${moRatio}），但最新一日或短期动量已回落，说明大单追涨力度在减弱。`,
+    BALANCED:`板块主力近3日净流入率接近零轴（${moRatio}，${moPos}/5日为正），说明盘口大单既未一致扫货也未明显砸盘，当前以<b>温和换手承接</b>为主、尚未进入一致加速。`,
+    OUTFLOW_WEAKENING:`板块主力近3日仍为净流出（${moRatio}），但最新一日流出压力有所缓和，仍需观察是否真正止跌回流。`,
+    OUTFLOW_PERSISTENT:isOutflow
+      ?`板块主力近3日持续净流出 ${moRatio}（仅 ${moPos}/5日为正），与日线流出警示形成<b>主力共振流出</b>。`
+      :`板块主力近3日持续净流出 ${moRatio}（仅 ${moPos}/5日为正），与日线收盘承接背离，存在高位借拉高派发风险，已自动降权置底。`,
+    OUTFLOW_ACCELERATING:isOutflow
+      ?`板块主力近3日加速净流出 ${moRatio}（仅 ${moPos}/5日为正），卖压扩大，与流出警示共振。`
+      :`板块主力近3日加速净流出 ${moRatio}，与日线承接严重背离，已自动降权置底。`,
+    MAPPING_UNRELIABLE:`申万二级与财富通板块映射纯度/覆盖不足，已跳过板块层主力估算，请直接以右侧前5只核心股的主力与融资作替代验证。`,
+  };
+  points.push(`<b>盘口主力：</b>${moMap[moState]||"板块主力缓存待补，暂以日线量价承接与右侧核心个股作为观测依据。"}`);
+  const stocks=row.top_stocks||[];
+  const inCnt=stocks.filter(s=>s.main_order_state==="INFLOW").length;
+  const outCnt=stocks.filter(s=>s.main_order_state==="OUTFLOW").length;
+  const levCnt=stocks.filter(s=>s.margin_state==="LEVERAGING").length;
+  const delevCnt=stocks.filter(s=>s.margin_state==="DELEVERAGING").length;
+  const concTxt=row.concentrated?`Top1 个股占比 ${capitalPct(row.top1_concentration)}（单股主导，已封顶25%并扣分）；`:`Top1 占比 ${capitalPct(row.top1_concentration)}（集中度正常）；`;
+  const marginTxt=(levCnt||delevCnt)?`两融（T-1）${levCnt}只增加 / ${delevCnt}只下降。`:"两融（T-1）整体稳定或待补。";
+  points.push(`<b>核心股结构：</b>${concTxt}前${stocks.length}大成交股中当日主力 ${inCnt}只流入 / ${outCnt}只流出；${marginTxt}`);
+  return `<div class="cap-detail-narrative"><p class="cap-narr-title">资金流向解读 <span>确定性事实拆解</span></p><ul>${points.map(p=>`<li>${p}</li>`).join("")}</ul></div>`;
+}
 function renderCapitalThresholds(){
   const rules=capitalContext.thresholds||{};
   const simpleTable=(title,rows)=>`<section class="capital-threshold-group"><h3>${title}</h3><div class="table-scroll"><table class="capital-threshold-table"><thead><tr><th>指标</th><th>标准</th><th>实际含义</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${esc(row.metric)}</td><td>${esc(row.standard)}</td><td>${esc(row.meaning)}</td></tr>`).join("")||"<tr><td colspan='3' class='muted'>当日数据包未发布阈值说明</td></tr>"}</tbody></table></div></section>`;
   const stateTable=(scope,rows)=>`<article class="capital-state-rule-card"><h5>${esc(scope)}</h5><div class="table-scroll"><table class="capital-threshold-table capital-state-rule-table"><thead><tr><th>状态</th><th>判定标准</th><th>实际含义</th></tr></thead><tbody>${rows.map(row=>`<tr><td>${capitalThresholdState(row.state)}</td><td>${esc(row.standard)}</td><td>${esc(row.meaning)}</td></tr>`).join("")||"<tr><td colspan='3' class='muted'>暂无规则</td></tr>"}</tbody></table></div></article>`;
   const stateRules=rules.state_rules||[];
-  const levels=[
-    {title:"板块层",note:"先判断成交额是否流入，再由主力资金独立确认。",scopes:["板块成交额","板块主力资金"]},
-    {title:"个股层",note:"对全部候选行业的成交额前5只股票，分别观察成交活跃度、主力资金和融资资金。",scopes:["个股成交活跃度","个股主力资金","个股融资资金"]},
-    {title:"数据质量层",note:"控制哪些结论可以生成；缺失数据不解释为资金平衡。",scopes:["数据质量"]},
+  const isV2=stateRules.some(row=>row.scope==="板块流入状态"||row.scope==="板块流出警示");
+  const levels=isV2?[
+    {title:"板块层",note:"先按5/20/60日份额与相对承接（rCMF）拆分为流入与流出，再由板块主力资金交叉确认并联动排序。",scopes:["板块流入状态","板块流出警示","板块主力资金"],klass:"is-3col"},
+    {title:"个股层",note:"对入选行业的成交额前5只股票，分别观察成交活跃度、主力资金和融资资金（两融通常为 T-1 日）。",scopes:["个股成交活跃度","个股主力资金","个股融资资金"],klass:"is-3col"},
+    {title:"数据质量与警示层",note:"单股主导、主力背离与数据缺口独立标注；缺失数据不解释为资金平衡。",scopes:["数据质量"],klass:""},
+  ]:[
+    {title:"板块层",note:"先判断成交额是否流入，再由主力资金独立确认。",scopes:["板块成交额","板块主力资金"],klass:""},
+    {title:"个股层",note:"对全部候选行业的成交额前5只股票，分别观察成交活跃度、主力资金和融资资金。",scopes:["个股成交活跃度","个股主力资金","个股融资资金"],klass:"is-3col"},
+    {title:"数据质量层",note:"控制哪些结论可以生成；缺失数据不解释为资金平衡。",scopes:["数据质量"],klass:""},
   ];
-  const stateHtml=`<section class="capital-threshold-group"><h3>状态判定阈值</h3><div class="capital-threshold-levels">${levels.map(level=>`<section class="capital-threshold-level"><div class="capital-threshold-level-head"><h4>${level.title}</h4><p>${level.note}</p></div><div class="capital-state-rule-grid">${level.scopes.map(scope=>stateTable(scope,stateRules.filter(row=>row.scope===scope))).join("")}</div></section>`).join("")}</div></section>`;
-  $("capital-thresholds").innerHTML=stateHtml+simpleTable("候选准入标准",rules.entry_rules||[])+simpleTable("成交额流入评分组成",rules.score_rules||[]);
+  const stateHtml=`<section class="capital-threshold-group"><h3>状态判定阈值</h3><div class="capital-threshold-levels">${levels.map(level=>`<section class="capital-threshold-level ${level.klass}"><div class="capital-threshold-level-head"><h4>${level.title}</h4><p>${level.note}</p></div><div class="capital-state-rule-grid">${level.scopes.map(scope=>stateTable(scope,stateRules.filter(row=>row.scope===scope))).join("")}</div></section>`).join("")}</div></section>`;
+  const entryHtml=isV2
+    ?simpleTable("资金流入准入标准",rules.inflow_entry_rules||rules.entry_rules||[])+simpleTable("资金流出警示准入标准",rules.outflow_entry_rules||[])
+    :simpleTable("候选准入标准",rules.entry_rules||[]);
+  $("capital-thresholds").innerHTML=stateHtml+entryHtml+simpleTable(isV2?"双向流向评分组成":"成交额流入评分组成",rules.score_rules||[]);
 }
 function renderCapital() {
-  const meta = capitalContext.meta || {}, summary = capitalContext.summary || {}, rows = capitalContext.sectors || [], candidateLimit = summary.candidate_limit || 8;
+  const meta = capitalContext.meta || {}, summary = capitalContext.summary || {};
+  const isV2 = Array.isArray(capitalContext.inflow_sectors) || Array.isArray(capitalContext.outflow_sectors);
+  const inflowRows = isV2 ? (capitalContext.inflow_sectors || []) : (capitalContext.sectors || []);
+  const outflowRows = isV2 ? (capitalContext.outflow_sectors || []) : [];
+  const allRows = isV2 ? inflowRows.concat(outflowRows) : inflowRows;
   const scanEl = $("capital-scan-meta");
   if (scanEl) {
-    scanEl.innerHTML = `<span>扫描 <b>${summary.industry_count || 0}</b> 行业</span><i></i><span>达标 <b>${summary.eligible_count || 0}</b></span><i></i><span>主力确认 <b>${summary.main_confirmed_count || 0}</b></span>`;
-    scanEl.title = `数据日 ${meta.trade_date || "—"} · 妙想 ${meta.requests_used || 0}/${meta.request_budget || 0} 次 · ${meta.fetch_enabled ? "允许补数" : "仅缓存模式"}`;
+    if (isV2) {
+      scanEl.innerHTML = `<span>扫描 <b>${summary.industry_count || 0}</b> 行业</span><i></i><span>流入达标 <b>${summary.inflow_eligible_count ?? summary.eligible_count ?? 0}</b></span><i></i><span>流出警示 <b>${summary.outflow_eligible_count ?? 0}</b></span>`;
+    } else {
+      scanEl.innerHTML = `<span>扫描 <b>${summary.industry_count || 0}</b> 行业</span><i></i><span>达标 <b>${summary.eligible_count || 0}</b></span><i></i><span>主力确认 <b>${summary.main_confirmed_count || 0}</b></span>`;
+    }
+    scanEl.title = `数据日 ${meta.trade_date || "—"} · ${meta.strategy_version || "capital_observer_v1"} · 妙想 ${meta.requests_used || 0}/${meta.request_budget || 0} 次 · ${meta.fetch_enabled ? "允许补数" : "仅缓存模式"}`;
   }
-  if (!rows.some((row) => row.sw_code === capitalSelectedCode)) capitalSelectedCode = rows[0]?.sw_code;
-  $("capital-note").textContent = `展示 ${rows.length}/${candidateLimit} 候选`;
-  $("capital-sector-table").innerHTML = `<thead><tr><th class="cap-col-rank">排名</th><th class="cap-col-name">申万二级</th><th class="cap-col-state">成交额流入</th><th class="cap-col-lift">3日份额提升</th><th class="cap-col-state">主力资金</th></tr></thead><tbody>${rows.map((row) => `<tr class="${row.sw_code === capitalSelectedCode ? "selected" : ""}" data-code="${esc(row.sw_code)}"><td class="cap-col-rank">#${row.rank}</td><td class="cap-col-name"><b>${esc(row.sw_name)}</b><small>${esc(row.sw_code)}</small></td><td class="cap-col-state">${capitalState(row.turnover_state, "turnover")}</td><td class="cap-col-lift ${cls(row.share_lift_3d)}">${row.share_lift_3d > 0 ? "+" : ""}${capitalPct(row.share_lift_3d)}</td><td class="cap-col-state">${capitalState(row.main_order?.state, "main")}</td></tr>`).join("") || "<tr><td colspan='5' class='muted'>当日没有行业通过成交额流入门槛</td></tr>"}</tbody>`;
-  $("capital-sector-table").querySelectorAll("[data-code]").forEach((tr) => tr.onclick = () => { capitalSelectedCode = tr.dataset.code; renderCapital(); });
-  renderCapitalDetail(rows.find((row) => row.sw_code === capitalSelectedCode));
+  if (!allRows.some((row) => row.sw_code === capitalSelectedCode)) capitalSelectedCode = allRows[0]?.sw_code;
+  const listsEl = $("capital-sector-lists");
+  listsEl?.closest(".capital-layout")?.classList.toggle("is-legacy", !isV2);
+  if (isV2) {
+    const inLim = summary.inflow_limit || summary.candidate_limit || 6;
+    const outLim = summary.outflow_limit || 6;
+    $("capital-note").textContent = `流入 ${inflowRows.length}/${inLim} · 流出 ${outflowRows.length}/${outLim} · 点击查看下方详情`;
+    const renderDualTable = (rows, direction) => {
+      const isIn = direction === "INFLOW";
+      const metricHead = isIn ? "5日份额" : "5日环比";
+      const emptyTxt = isIn ? "当日没有行业通过资金流入门槛" : "当日没有行业触发资金流出警示";
+      const tbody = rows.map((row) => {
+        const primaryMetric = isIn ? row.share_lift_5v20 : row.share_chg_5v5;
+        const stateVal = row.flow_state || row.turnover_state;
+        return `<tr class="${row.sw_code === capitalSelectedCode ? "selected" : ""}" data-code="${esc(row.sw_code)}"><td class="cap-col-rank">#${row.rank}</td><td class="cap-col-name"><span class="cap-flow-name-inline"><b>${esc(row.sw_name)}</b>${capitalRowFlagsInline(row)}</span></td><td class="cap-col-state">${capitalState(stateVal, "turnover")}</td><td class="cap-col-lift ${cls(primaryMetric)}">${capitalSignedPct(primaryMetric)}</td><td class="cap-col-state">${capitalState(row.main_order?.state, "main")}</td></tr>`;
+      }).join("") || `<tr><td colspan="5" class="muted">${emptyTxt}</td></tr>`;
+      return `<section class="cap-list-block ${isIn ? "is-inflow" : "is-outflow"}" aria-label="${isIn ? "资金流入候选" : "资金流出警示"}"><div class="table-scroll"><table class="cap-flow-table"><thead><tr><th class="cap-col-rank">#</th><th class="cap-col-name">申万二级</th><th class="cap-col-state">${isIn ? "流入状态" : "警示状态"}</th><th class="cap-col-lift">${metricHead}</th><th class="cap-col-state">主力资金</th></tr></thead><tbody>${tbody}</tbody></table></div></section>`;
+    };
+    listsEl.innerHTML = renderDualTable(inflowRows, "INFLOW") + renderDualTable(outflowRows, "OUTFLOW");
+  } else {
+    const candidateLimit = summary.candidate_limit || 8;
+    $("capital-note").textContent = `展示 ${inflowRows.length}/${candidateLimit} 候选（历史 v1 口径）`;
+    listsEl.innerHTML = `<div class="table-scroll"><table id="capital-sector-table"><thead><tr><th class="cap-col-rank">排名</th><th class="cap-col-name">申万二级</th><th class="cap-col-state">成交额流入</th><th class="cap-col-lift">3日份额提升</th><th class="cap-col-state">主力资金</th></tr></thead><tbody>${inflowRows.map((row) => `<tr class="${row.sw_code === capitalSelectedCode ? "selected" : ""}" data-code="${esc(row.sw_code)}"><td class="cap-col-rank">#${row.rank}</td><td class="cap-col-name"><b>${esc(row.sw_name)}</b><small>${esc(row.sw_code)}</small></td><td class="cap-col-state">${capitalState(row.turnover_state, "turnover")}</td><td class="cap-col-lift ${cls(row.share_lift_3d)}">${row.share_lift_3d > 0 ? "+" : ""}${capitalPct(row.share_lift_3d)}</td><td class="cap-col-state">${capitalState(row.main_order?.state, "main")}</td></tr>`).join("") || "<tr><td colspan='5' class='muted'>当日没有行业通过成交额流入门槛</td></tr>"}</tbody></table></div>`;
+  }
+  listsEl.querySelectorAll("[data-code]").forEach((tr) => tr.onclick = () => { capitalSelectedCode = tr.dataset.code; renderCapital(); });
+  renderCapitalDetail(allRows.find((row) => row.sw_code === capitalSelectedCode), isV2);
   renderCapitalThresholds();
 }
-function renderCapitalDetail(row) {
-  if (!row) { $("capital-sector-detail").innerHTML = "<p class='muted'>当日没有成交额流入候选</p>"; return; }
-  const stocks = row.top_stocks || [], mapping = row.mapping || {};
-  const lift = row.share_lift_3d, mainRatio = row.main_order?.mean_3d_ratio;
-  const fmtSignedCapPct = (v) => v == null ? "—" : `${Number(v) > 0 ? "+" : ""}${(Number(v) * 100).toFixed(1)}%`;
+function renderCapitalDetail(row, isV2 = false) {
+  if (!row) { $("capital-sector-detail").innerHTML = "<p class='muted'>当日没有符合条件的资金流向行业</p>"; return; }
+  const stocks = row.top_stocks || [], mapping = row.mapping || {}, tradeDate = capitalContext.meta?.trade_date || "";
+  const mainRatio = row.main_order?.mean_3d_ratio;
   const clampPct = (v) => Math.max(0, Math.min(100, Number(v || 0) * 100));
   const posDays = Number(row.main_order?.positive_days_5d || 0);
   const posDaysPct = Math.max(0, Math.min(100, (posDays / 5) * 100));
+  const marginDates = [...new Set(stocks.map((s) => s.margin_data_date).filter(Boolean))];
+  const stockTableHtml = `<div class="cap-stocks-block"><p class="sec-sub-title">成交额前 5 核心个股 <span>${marginDates.length ? `融资数据日 ${esc(marginDates.join("/"))}` : "融资数据待补"}</span></p><div class="table-scroll"><table class="capital-stock-table"><thead><tr><th>股票</th><th>成交额</th><th>板块占比</th><th>20日量比</th><th>成交活跃</th><th>主力资金</th><th>融资资金</th></tr></thead><tbody>${stocks.map((stock) => {
+    const mDate = stock.margin_data_date;
+    const mLag = mDate && tradeDate && mDate !== tradeDate ? `<small class="cap-stock-date">${esc(capitalShortDate(mDate))} (T-1)</small>` : (mDate ? `<small class="cap-stock-date">${esc(capitalShortDate(mDate))}</small>` : "");
+    return `<tr><td class="capital-stock-name"><b>${esc(stock.name)}</b><small>${esc(stock.code)}</small></td><td>${capitalAmount(stock.amount)}</td><td>${capitalPct(stock.sector_amount_share)}</td><td>${stock.amount_ratio_20d == null ? "—" : `${Number(stock.amount_ratio_20d).toFixed(2)}x`}</td><td>${capitalState(stock.turnover_state, "turnover")}</td><td>${capitalState(stock.main_order_state, "main")}</td><td>${capitalState(stock.margin_state, "margin")}${mLag}</td></tr>`;
+  }).join("") || "<tr><td colspan='7' class='muted'>暂无有效成分股</td></tr>"}</tbody></table></div></div>`;
+
+  if (!isV2) {
+    const lift = row.share_lift_3d;
+    $("capital-sector-detail").innerHTML = `
+      <div class="cap-detail-head">
+        <div class="cap-detail-title"><div class="cap-detail-id"><h3>${esc(row.sw_name)}</h3><small>${esc(row.sw_code)}</small></div><span class="cap-head-sep"></span><div class="cap-detail-tags">${capitalState(row.main_order?.state, "main", "主力：")}</div></div>
+        <div class="cap-detail-verify"><b>${esc(capitalStockCheckReason(row.stock_check_reason))}</b><i>·</i><span>映射 ${esc(mapping.quality || "—")}</span></div>
+      </div>
+      <div class="cap-kpi-strip">
+        <div><span>流入评分</span><b>${Number(row.migration_score || 0).toFixed(1)}</b></div>
+        <div><span>3日份额提升</span><b class="${cls(lift)}">${capitalSignedPct(lift)}</b></div>
+        <div><span>主力净流入(3日)</span><b class="${cls(mainRatio)}">${capitalSignedPct(mainRatio)}</b></div>
+        <div><span>流入持续</span><b>${row.persistence_days || 0}/3日</b></div>
+      </div>
+      <div class="cap-telemetry-row">
+        <div class="cap-tel-cell"><div><span>全A成交占比</span><b>${capitalPct(row.market_share)}</b></div></div>
+        <div class="cap-tel-cell"><div><span>放量股占比</span><b>${capitalPct(row.breadth)}</b></div><div class="sec-stat-bar warm"><i style="width:${clampPct(row.breadth)}%"></i></div></div>
+        <div class="cap-tel-cell"><div><span>Top1集中度</span><b>${capitalPct(row.top1_concentration)}</b></div><div class="sec-stat-bar blue"><i style="width:${clampPct(row.top1_concentration)}%"></i></div></div>
+        <div class="cap-tel-cell"><div><span>主力流入(5日)</span><b>${posDays}/5日</b></div><div class="sec-stat-bar warm"><i style="width:${posDaysPct}%"></i></div></div>
+      </div>
+      ${stockTableHtml}
+      <p class="capital-detail-meta">主力资金数据日 ${esc(row.main_order?.data_date || "待补")} · 个股融资保留实际数据日 · 历史 v1 口径</p>`;
+    return;
+  }
+
+  const isOutflow = row.flow_direction === "OUTFLOW";
+  const alerts = [];
+  if (row.main_divergence) alerts.push("主力背离：量价虽偏强但板块主力持续/加速流出，已自动降权置底，防范高位边拉边出。");
+  if (row.crowded_warning) alerts.push("高位拥挤提示：成交份额已处放量加速/高换手区且主力持续流入，留意短线一致过热。");
+  if (row.concentrated) alerts.push(`单股主导：Top1 个股占板块成交 ${capitalPct(row.top1_concentration)}（>45%），承接计算已按单股 ≤25% 封顶并扣分降权。`);
+  const persistLabel = isOutflow ? "负承接天数" : "正承接天数";
+  const persistVal = Number(isOutflow ? (row.rel_neg_days_5d ?? row.persistence_days ?? 0) : (row.rel_pos_days_5d ?? row.persistence_days ?? 0));
+  const persistPct = Math.max(0, Math.min(100, (persistVal / 5) * 100));
+  const flowPrefix = isOutflow ? "警示 · " : "流入 · ";
   $("capital-sector-detail").innerHTML = `
     <div class="cap-detail-head">
-      <div class="cap-detail-title"><h3>${esc(row.sw_name)}</h3><small>${esc(row.sw_code)}</small>${capitalState(row.main_order?.state, "main")}</div>
+      <div class="cap-detail-title">
+        <div class="cap-detail-id"><h3>${esc(row.sw_name)}</h3><small>${esc(row.sw_code)}</small></div>
+        <span class="cap-head-sep"></span>
+        <div class="cap-detail-tags">
+          ${capitalState(row.flow_state || row.turnover_state, "turnover", flowPrefix)}
+          ${capitalState(row.main_order?.state, "main", "主力：")}
+        </div>
+      </div>
       <div class="cap-detail-verify"><b>${esc(capitalStockCheckReason(row.stock_check_reason))}</b><i>·</i><span>映射 ${esc(mapping.quality || "—")}</span></div>
     </div>
-    <div class="cap-kpi-strip">
-      <div><span>流入评分</span><b>${Number(row.migration_score || 0).toFixed(1)}</b></div>
-      <div><span>3日份额提升</span><b class="${cls(lift)}">${fmtSignedCapPct(lift)}</b></div>
-      <div><span>主力净流入(3日)</span><b class="${cls(mainRatio)}">${fmtSignedCapPct(mainRatio)}</b></div>
-      <div><span>流入持续</span><b>${row.persistence_days || 0}/3日</b></div>
+    ${alerts.length ? `<div class="cap-alert-strip">${alerts.map((t) => esc(t)).join("<br>")}</div>` : ""}
+    <div class="cap-detail-metrics-band">
+      <div class="cap-kpi-strip">
+        <div><span>${isOutflow ? "警示评分" : "流向评分"}</span><div class="cap-kpi-val-row"><b>${Number(row.flow_score ?? row.migration_score ?? 0).toFixed(1)}</b>${row.base_flow_score != null && row.base_flow_score !== row.flow_score ? `<small>原分 ${Number(row.base_flow_score).toFixed(1)}</small>` : ""}</div></div>
+        <div><span>${isOutflow ? "5日份额环比" : "5日份额 vs 20日"}</span><div class="cap-kpi-val-row"><b class="${cls(isOutflow ? row.share_chg_5v5 : row.share_lift_5v20)}">${capitalSignedPct(isOutflow ? row.share_chg_5v5 : row.share_lift_5v20)}</b><small>vs 60日 ${capitalSignedPct(row.share_lift_5v60)}</small></div></div>
+        <div title="行业单股封顶(≤25%)成交额加权收盘位置减去全A同窗承接"><span>5日相对承接 (rCMF5)</span><div class="cap-kpi-val-row"><b class="${cls(row.rel_cmf_5d)}">${capitalSignedNum(row.rel_cmf_5d, 2)}</b><small>当日 ${capitalSignedNum(row.rel_cmf_1d, 2)}</small></div></div>
+        <div><span>主力净流入(3日)</span><div class="cap-kpi-val-row"><b class="${cls(mainRatio)}">${capitalSignedPct(mainRatio)}</b><small>5日正 ${posDays}/5日</small></div></div>
+      </div>
     </div>
-    <div class="cap-telemetry-row">
-      <div class="cap-tel-cell"><div><span>全A成交占比</span><b>${capitalPct(row.market_share)}</b></div></div>
-      <div class="cap-tel-cell"><div><span>放量股占比</span><b>${capitalPct(row.breadth)}</b></div><div class="sec-stat-bar warm"><i style="width:${clampPct(row.breadth)}%"></i></div></div>
-      <div class="cap-tel-cell"><div><span>Top1集中度</span><b>${capitalPct(row.top1_concentration)}</b></div><div class="sec-stat-bar blue"><i style="width:${clampPct(row.top1_concentration)}%"></i></div></div>
-      <div class="cap-tel-cell"><div><span>主力流入(5日)</span><b>${posDays}/5日</b></div><div class="sec-stat-bar warm"><i style="width:${posDaysPct}%"></i></div></div>
+    <div class="cap-detail-split-v2">
+      <div class="cap-detail-left-card ${isOutflow ? "is-outflow" : "is-inflow"}">
+        <div class="cap-telemetry-row">
+          <div class="cap-tel-cell"><div><span>全A成交占比</span><b>${capitalPct(row.market_share)}</b></div></div>
+          <div class="cap-tel-cell"><div><span>5日放量扩散</span><b>${capitalPct(row.breadth_5d ?? row.breadth)}</b></div><div class="sec-stat-bar warm"><i style="width:${clampPct(row.breadth_5d ?? row.breadth)}%"></i></div></div>
+          <div class="cap-tel-cell"><div><span>Top1集中度</span><b>${capitalPct(row.top1_concentration)}</b></div><div class="sec-stat-bar blue"><i style="width:${clampPct(row.top1_concentration)}%"></i></div></div>
+          <div class="cap-tel-cell"><div><span>${persistLabel}</span><b>${persistVal}/5日</b></div><div class="sec-stat-bar ${isOutflow ? "blue" : "warm"}"><i style="width:${persistPct}%"></i></div></div>
+        </div>
+        ${buildCapitalNarrative(row)}
+      </div>
+      ${stockTableHtml}
     </div>
-    <div class="cap-stocks-block">
-      <p class="sec-sub-title">成交额前 5 核心个股</p>
-      <div class="table-scroll"><table class="capital-stock-table"><thead><tr><th>股票</th><th>成交额</th><th>板块占比</th><th>20日量比</th><th>成交活跃</th><th>主力资金</th><th>融资资金</th></tr></thead><tbody>${stocks.map((stock) => `<tr><td class="capital-stock-name"><b>${esc(stock.name)}</b><small>${esc(stock.code)}</small></td><td>${capitalAmount(stock.amount)}</td><td>${capitalPct(stock.sector_amount_share)}</td><td>${stock.amount_ratio_20d == null ? "—" : `${Number(stock.amount_ratio_20d).toFixed(2)}x`}</td><td>${capitalState(stock.turnover_state, "turnover")}</td><td>${capitalState(stock.main_order_state, "main")}</td><td>${capitalState(stock.margin_state, "margin")}</td></tr>`).join("") || "<tr><td colspan='7' class='muted'>暂无有效成分股</td></tr>"}</tbody></table></div>
-    </div>
-    <p class="capital-detail-meta">主力资金数据日 ${esc(row.main_order?.data_date || "待补")} · 个股融资保留实际数据日 · 本页不使用价格涨跌参与判断</p>`;
+    <div class="cap-detail-foot-bar">
+      <span>主力数据日 ${esc(row.main_order?.data_date || "待补")} · 融资数据日 ${esc(marginDates.length ? marginDates.join("/") : "待补")}（两融通常滞后 1 交易日）</span>
+      <span>第一层仅用日线量价相对承接，不读取市场板块排名</span>
+    </div>`;
 }
 function loadSignalsContext(date){return loadScriptContext("QUANT_DASHBOARD_SIGNALS_CONTEXTS",date,`data/${monthPath(date)}/signals_context_${date}.js`,`未找到 ${date} 的模型二信号数据`);}
 async function loadSignals(date){try{signalsContext=await loadSignalsContext(date);renderSignals();}catch(error){$("signals-meta").textContent="当前日期尚未发布模型二信号数据";$("signals-summary").innerHTML="";$("signals-table").innerHTML="";$("signals-detail").innerHTML=`<p class="muted">${esc(error.message)}</p>`;}}

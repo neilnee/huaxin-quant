@@ -11,6 +11,13 @@
   color: #ffc27a;
 }
 
+.capital-state.tier-surge {
+  border-color: #9e6b2e;
+  background: rgba(240, 180, 90, 0.14);
+  color: #f6c978;
+  font-weight: 650;
+}
+
 .capital-state.tier-neutral {
   border-color: #3d667b;
   background: var(--tone-info);

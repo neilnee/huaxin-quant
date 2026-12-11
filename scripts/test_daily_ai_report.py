@@ -403,6 +403,26 @@ class DailyAiReportTests(unittest.TestCase):
             self.assertIn("structure_pivot", item["trade_price_semantics"]["structure"])
             self.assertIn("window_low", item["trade_price_semantics"]["window"])
 
+    def test_dual_capital_v2_inflow_and_outflow_are_preserved_and_validated(self):
+        payloads = contexts()
+        payloads["capital"] = {
+            "meta": {"trade_date": "2026-08-17", "strategy_version": "capital_observer_v2", "status": "complete", "errors": []},
+            "summary": {"inflow_count": 1, "outflow_count": 1, "candidate_count": 1},
+            "thresholds": {"entry_rules": []},
+            "sectors": [{"sw_code": "X1", "sw_name": "电子", "flow_direction": "INFLOW", "top_stocks": [{"code": "000001"}]}],
+            "inflow_sectors": [{"sw_code": "X1", "sw_name": "电子", "flow_direction": "INFLOW", "top_stocks": [{"code": "000001"}]}],
+            "outflow_sectors": [{"sw_code": "X2", "sw_name": "半导体", "flow_direction": "OUTFLOW", "top_stocks": [{"code": "000002"}]}],
+        }
+        report = daily_ai_report.build_report(
+            payloads, {key: f"{key}.js" for key in daily_ai_report.MODULES}, "260817", "2026-08-17"
+        )
+        daily_ai_report.validate_report(report)
+        self.assertEqual(report["content_index"]["capital_sectors"], 1)
+        self.assertEqual(report["content_index"]["capital_inflow_sectors"], 1)
+        self.assertEqual(report["content_index"]["capital_outflow_sectors"], 1)
+        self.assertEqual(report["content_index"]["capital_stock_entries"], 2)
+        self.assertEqual(len(report["sector_capital"]["outflow_sectors"]), 1)
+
     def test_missing_required_context_fails_without_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

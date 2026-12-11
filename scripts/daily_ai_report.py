@@ -490,6 +490,13 @@ def build_report(contexts: dict, source_files: dict, date_yy: str, date_iso: str
         for row in rows
     )
     capital_sectors = capital.get("sectors") or []
+    has_dual_capital = "inflow_sectors" in capital or "outflow_sectors" in capital
+    capital_inflow = capital.get("inflow_sectors") if "inflow_sectors" in capital else None
+    capital_outflow = capital.get("outflow_sectors") if "outflow_sectors" in capital else None
+    capital_stock_rows = (
+        (capital_inflow or []) + (capital_outflow or [])
+        if has_dual_capital else capital_sectors
+    )
     source_vcp_items = vcp.get("candidates") or []
     vcp_items = build_vcp_items(source_vcp_items)
     vcp_by_code = {row.get("code"): row for row in vcp_items}
@@ -498,19 +505,32 @@ def build_report(contexts: dict, source_files: dict, date_yy: str, date_iso: str
     vcp_summary = build_vcp_summary(vcp.get("summary") or {}, vcp_items)
     llm_validation = market_llm_validation(market)
 
+    content_index = {
+        "sector_ranking_items": ranking_count,
+        "sector_representative_stock_entries": ranking_stock_count,
+        "capital_sectors": len(capital_sectors),
+        "capital_stock_entries": sum(len(row.get("top_stocks") or []) for row in capital_stock_rows),
+        "vcp_structures": len(vcp_items),
+        "trading_signals": len(signal_items),
+    }
+    sector_capital_section = {
+        "meta": capital.get("meta") or {},
+        "summary": capital.get("summary") or {},
+        "thresholds": capital.get("thresholds") or {},
+        "sectors": capital_sectors,
+    }
+    if has_dual_capital:
+        content_index["capital_inflow_sectors"] = len(capital_inflow or [])
+        content_index["capital_outflow_sectors"] = len(capital_outflow or [])
+        sector_capital_section["inflow_sectors"] = capital_inflow or []
+        sector_capital_section["outflow_sectors"] = capital_outflow or []
+
     report = {
         "schema_version": SCHEMA_VERSION,
         "report_date": date_iso,
         "report_date_yy": date_yy,
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-        "content_index": {
-            "sector_ranking_items": ranking_count,
-            "sector_representative_stock_entries": ranking_stock_count,
-            "capital_sectors": len(capital_sectors),
-            "capital_stock_entries": sum(len(row.get("top_stocks") or []) for row in capital_sectors),
-            "vcp_structures": len(vcp_items),
-            "trading_signals": len(signal_items),
-        },
+        "content_index": content_index,
         "workflow_status": source_module_status(contexts, source_files),
         "market_trend": {
             "meta": clean_market_meta(market.get("meta") or {}),
@@ -522,12 +542,7 @@ def build_report(contexts: dict, source_files: dict, date_yy: str, date_iso: str
         },
         "daily_hotspot": market.get("daily_mainline") or {},
         "sector_strength_rankings": sector_rankings,
-        "sector_capital": {
-            "meta": capital.get("meta") or {},
-            "summary": capital.get("summary") or {},
-            "thresholds": capital.get("thresholds") or {},
-            "sectors": capital_sectors,
-        },
+        "sector_capital": sector_capital_section,
         "vcp_structures": {
             "meta": vcp.get("meta") or {},
             "summary": vcp_summary,
@@ -715,6 +730,12 @@ def validate_report(report: dict) -> None:
     index = report["content_index"]
     if index["capital_sectors"] != len(report["sector_capital"]["sectors"]):
         raise ValueError("capital sector count mismatch")
+    if "inflow_sectors" in report["sector_capital"]:
+        if index.get("capital_inflow_sectors") != len(report["sector_capital"]["inflow_sectors"]):
+            raise ValueError("capital inflow sector count mismatch")
+    if "outflow_sectors" in report["sector_capital"]:
+        if index.get("capital_outflow_sectors") != len(report["sector_capital"]["outflow_sectors"]):
+            raise ValueError("capital outflow sector count mismatch")
     if index["vcp_structures"] != len(report["vcp_structures"]["items"]):
         raise ValueError("VCP structure count mismatch")
     if index["trading_signals"] != len(report["trading_signals"]["items"]):

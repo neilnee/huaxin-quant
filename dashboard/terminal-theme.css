@@ -1819,20 +1819,23 @@ tbody tr {
 
 #sector-table tbody tr:hover,
 #capital-sector-table tbody tr:hover,
+.cap-flow-table tbody tr:hover,
 .vcp-table-row:hover {
-  background: rgba(255, 255, 255, 0.032);
+  background: rgba(255, 255, 255, 0.04);
 }
 
 #sector-table tbody tr.selected,
 #capital-sector-table tbody tr.selected,
+.cap-flow-table tbody tr.selected,
 .vcp-table-row.selected {
-  background: rgba(77, 163, 255, 0.085);
+  background: rgba(77, 163, 255, 0.11);
 }
 
 #sector-table tbody tr.selected td:first-child,
 #capital-sector-table tbody tr.selected td:first-child,
+.cap-flow-table tbody tr.selected td:first-child,
 .vcp-table-row.selected td:first-child {
-  box-shadow: inset 2.5px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* Index Table Header Legend */

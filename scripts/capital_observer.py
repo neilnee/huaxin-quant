@@ -32,6 +32,7 @@ from scripts.io_utils import atomic_write_text
 ROOT = Path(PROJECT_ROOT)
 OUTPUT_DIR = ROOT / "capital"
 DASHBOARD_DATA_DIR = ROOT / "dashboard" / "data"
+MARKET_REGIME_DB_PATH = ROOT / "cache" / "market_regime" / "market_regime.sqlite"
 CONFIG, CONFIG_PATH = load_strategy_config("capital-observer.json")
 DATA_CONFIG, _ = load_strategy_config("capital-data.json")
 
@@ -211,7 +212,7 @@ def calculate_turnover_candidates(
         key: (frame["amount"].fillna(0.0).tolist(), frame["clv"].tolist())
         for key, frame in recent_joined.groupby(["sw_code", "trade_date"])
     }
-    latest_bars = joined[joined["trade_date"] == trade_date]
+    latest_bars = joined[(joined["trade_date"] == trade_date) & joined["amount"].notna() & (joined["amount"] > 0)]
     latest_by_sector = {code: frame.copy() for code, frame in latest_bars.groupby("sw_code")}
     history_by_stock = {code: frame.sort_values("trade_date") for code, frame in joined.groupby("code")}
 
@@ -255,27 +256,32 @@ def calculate_turnover_candidates(
         share_hist_pct = _percentile(steady_window, share_5d)
 
         # Capped-weight daily & 5-day CMF and market-relative CMF
+        # Skip days without valid positive industry turnover from pos/neg counting
         daily_cmfs = []
         daily_rel_cmfs = []
         daily_amts_recent = []
         for date in recent_date_list:
             amts_d, clvs_d = recent_by_sector_day.get((sw_code, date), ([], []))
             sec_amt_d = sum(a for a in amts_d if a > 0)
-            cmf_d = _capped_sector_cmf(amts_d, clvs_d, weight_cap)
-            daily_cmfs.append(cmf_d)
-            daily_rel_cmfs.append(cmf_d - market_cmf_by_date[date])
+            if sec_amt_d > 0:
+                cmf_d = _capped_sector_cmf(amts_d, clvs_d, weight_cap)
+                daily_cmfs.append(cmf_d)
+                daily_rel_cmfs.append(cmf_d - market_cmf_by_date[date])
+            else:
+                daily_cmfs.append(None)
+                daily_rel_cmfs.append(None)
             daily_amts_recent.append(sec_amt_d)
 
         tot_recent_amt = sum(daily_amts_recent)
         cmf_5d = (
-            sum(a * c for a, c in zip(daily_amts_recent, daily_cmfs)) / tot_recent_amt
-            if tot_recent_amt > 0 else 0.0
+            sum(a * c for a, c in zip(daily_amts_recent, daily_cmfs) if a > 0 and c is not None) / tot_recent_amt
+            if tot_recent_amt > 0 else None
         )
-        cmf_1d = daily_cmfs[-1] if daily_cmfs else 0.0
-        rel_cmf_5d = cmf_5d - mkt_cmf_5d
-        rel_cmf_1d = daily_rel_cmfs[-1] if daily_rel_cmfs else 0.0
-        rel_pos_days_5d = sum(val > 0 for val in daily_rel_cmfs)
-        rel_neg_days_5d = sum(val < 0 for val in daily_rel_cmfs)
+        cmf_1d = daily_cmfs[-1] if daily_cmfs else None
+        rel_cmf_5d = (cmf_5d - mkt_cmf_5d) if cmf_5d is not None else None
+        rel_cmf_1d = daily_rel_cmfs[-1] if daily_rel_cmfs else None
+        rel_pos_days_5d = sum(val is not None and val > 0 for val in daily_rel_cmfs)
+        rel_neg_days_5d = sum(val is not None and val < 0 for val in daily_rel_cmfs)
 
         frame = latest_by_sector.get(sw_code, pd.DataFrame())
         effective = int(frame["code"].nunique()) if not frame.empty else 0
@@ -325,14 +331,20 @@ def calculate_turnover_candidates(
             and current_share >= float(cfg["minimum_market_share"])
         )
         day1_dump = (
-            share_lift_1v20 >= float(out_cfg["day1_dump_lift_1v20_min"])
+            rel_cmf_1d is not None
+            and cmf_1d is not None
+            and share_lift_1v20 >= float(out_cfg["day1_dump_lift_1v20_min"])
             and rel_cmf_1d <= float(out_cfg["day1_dump_rel_cmf_1d_max"])
             and cmf_1d <= float(out_cfg["day1_dump_cmf_1d_max"])
         )
-        day1_rebound = rel_cmf_1d >= float(out_cfg["day1_rebound_rel_cmf_1d_min"])
+        day1_rebound = (
+            rel_cmf_1d is not None
+            and rel_cmf_1d >= float(out_cfg["day1_rebound_rel_cmf_1d_min"])
+        )
 
         inflow_eligible = (
             base_ok
+            and rel_cmf_5d is not None
             and (
                 share_lift_5v20 >= float(in_cfg["minimum_share_lift_5v20"])
                 or share_lift_5v60 >= float(in_cfg["minimum_share_lift_5v60"])
@@ -362,6 +374,7 @@ def calculate_turnover_candidates(
         )
         dist_5d = (
             active_base
+            and rel_cmf_5d is not None
             and (
                 share_lift_5v20 >= float(out_cfg["distribution_lift_5v20_min"])
                 or share_lift_5v60 >= float(out_cfg["distribution_lift_5v60_min"])
@@ -369,9 +382,15 @@ def calculate_turnover_candidates(
             and rel_cmf_5d <= float(out_cfg["distribution_rel_cmf_5d_max"])
             and rel_neg_days_5d >= int(out_cfg["distribution_min_rel_neg_days_5d"])
         )
-        dist_1d = active_base and day1_dump and rel_cmf_5d <= float(out_cfg["day1_dump_rel_cmf_5d_max"])
+        dist_1d = (
+            active_base
+            and rel_cmf_5d is not None
+            and day1_dump
+            and rel_cmf_5d <= float(out_cfg["day1_dump_rel_cmf_5d_max"])
+        )
         retreat = (
             prev5_vs_60 >= float(out_cfg["retreat_prev5_vs_60_min"])
+            and rel_cmf_5d is not None
             and share_chg_5v5 <= float(out_cfg["retreat_share_chg_5v5_max"])
             and rel_cmf_5d <= float(out_cfg["retreat_rel_cmf_5d_max"])
             and rel_neg_days_5d >= int(out_cfg["retreat_min_rel_neg_days_5d"])
@@ -413,13 +432,14 @@ def calculate_turnover_candidates(
             "top1_concentration": top1,
             "top5_concentration": top5,
             "concentrated": concentrated,
+            "base_ok": base_ok,
             "inflow_eligible": inflow_eligible,
             "inflow_state": inflow_state,
             "outflow_eligible": outflow_eligible,
             "outflow_state": outflow_state,
             # Internal scoring helper fields
             "_share_lift_5v20_capped": max(0.0, min(float(in_cfg["lift_score_cap"]), share_lift_5v20)),
-            "_neg_rel_cmf_5d": -rel_cmf_5d,
+            "_neg_rel_cmf_5d": (-rel_cmf_5d) if rel_cmf_5d is not None else 0.0,
             "_volume_pressure": vol_pressure,
             "top_stocks": stock_rows[:int(full_cfg["stock"]["maximum_per_sector"])],
         })
@@ -467,6 +487,12 @@ def calculate_turnover_candidates(
         item["flow_score"] = _round(score, 2)
         item["base_flow_score"] = item["flow_score"]
         item["migration_score"] = item["flow_score"]
+        item["cmf_weight_cap_effective"] = _round(
+            max(weight_cap, 1.0 / item["effective_members"]) if item["effective_members"] > 0 else weight_cap
+        )
+        item["concentration_penalized"] = bool(
+            direction == "INFLOW" and item["concentrated"] and float(cfg["concentration_penalty"]) > 0
+        )
         item["main_divergence"] = False
         item["main_outflow_confirmed"] = False
         item["crowded_warning"] = False
@@ -504,6 +530,44 @@ def calculate_turnover_candidates(
     for rank, row in enumerate(outflow_candidates, 1):
         row["rank"] = rank
 
+    inflow_by_code = {item["sw_code"]: item for item in inflow_all}
+    outflow_by_code = {item["sw_code"]: item for item in outflow_all}
+    inflow_rank_by_code = {item["sw_code"]: item["rank"] for item in inflow_candidates}
+    outflow_rank_by_code = {item["sw_code"]: item["rank"] for item in outflow_candidates}
+    all_sectors: dict[str, dict] = {}
+    for row in rows:
+        code = row["sw_code"]
+        if code in inflow_by_code:
+            src = inflow_by_code[code]
+            direction, state, score = "INFLOW", src["flow_state"], src["flow_score"]
+        elif code in outflow_by_code:
+            src = outflow_by_code[code]
+            direction, state, score = "OUTFLOW", src["flow_state"], src["flow_score"]
+        else:
+            direction, state, score = "NEUTRAL", "NEUTRAL", None
+        all_sectors[row["sw_name"]] = {
+            "sw_code": code,
+            "sw_name": row["sw_name"],
+            "trade_date": trade_date,
+            "flow_direction": direction,
+            "flow_state": state,
+            "flow_score": score,
+            "inflow_rank": inflow_rank_by_code.get(code),
+            "outflow_rank": outflow_rank_by_code.get(code),
+            "market_share": _round(row["market_share"]),
+            "share_lift_5v20": _round(row["share_lift_5v20"]),
+            "share_lift_5v60": _round(row["share_lift_5v60"]),
+            "share_chg_5v5": _round(row["share_chg_5v5"]),
+            "rel_cmf_1d": _round(row["rel_cmf_1d"]),
+            "rel_cmf_5d": _round(row["rel_cmf_5d"]),
+            "rel_pos_days_5d": int(row["rel_pos_days_5d"]),
+            "rel_neg_days_5d": int(row["rel_neg_days_5d"]),
+            "breadth_5d": _round(row["breadth_5d"]),
+            "top1_concentration": _round(row["top1_concentration"]),
+            "concentrated": bool(row["concentrated"]),
+            "base_ok": bool(row["base_ok"]),
+        }
+
     return {
         "trade_date": trade_date,
         "snapshot_date": snapshot,
@@ -514,14 +578,107 @@ def calculate_turnover_candidates(
         "candidates": inflow_candidates,
         "inflow_candidates": inflow_candidates,
         "outflow_candidates": outflow_candidates,
+        "all_sectors": all_sectors,
     }
 
 
-def classify_main_order(rows: list[dict], config: dict | None = None) -> dict:
+def calculate_sw_l2_flow_map(
+    as_of: str,
+    market_db_path: Path | str = MARKET_DB_PATH,
+    config: dict | None = None,
+) -> dict[str, dict]:
+    """Return full-market Layer-1 SW L2 volume/absorption flow keyed by sw_name (zero external calls)."""
+    return calculate_turnover_candidates(as_of, market_db_path=market_db_path, config=config)["all_sectors"]
+
+
+def load_sw_l2_regime_map(
+    trade_date: str | None,
+    state_db_path: Path | str = MARKET_REGIME_DB_PATH,
+) -> dict[str, dict]:
+    """Read same-day SW L2 phase/strength metrics from market_regime.sqlite for display overlay only."""
+    path = Path(state_db_path)
+    if not trade_date or not path.exists():
+        return {}
+    try:
+        with closing(sqlite3.connect(str(path))) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute(
+                """
+                SELECT block_name, sector_phase, sector_health, sector_health_level,
+                       sector_health_score, sector_policy_tier, short_pulse, data_status,
+                       rank_20, rank_5, rank_pct_20, rank_pct_5,
+                       relative_strength_20, relative_strength_5, history_basis
+                FROM sector_daily_metrics
+                WHERE trade_date=? AND block_kind='industry_sw_l2'
+                """,
+                (trade_date,),
+            ).fetchall()
+    except sqlite3.Error:
+        return {}
+    regime_map: dict[str, dict] = {}
+    for row in rows:
+        regime_map[str(row["block_name"])] = {
+            "sector_phase": row["sector_phase"],
+            "sector_health": row["sector_health"],
+            "sector_health_level": int(row["sector_health_level"]) if row["sector_health_level"] is not None else 0,
+            "sector_health_score": _round(row["sector_health_score"], 4),
+            "sector_policy_tier": row["sector_policy_tier"],
+            "short_pulse": bool(row["short_pulse"]),
+            "data_status": row["data_status"],
+            "rank_20": int(row["rank_20"]) if row["rank_20"] is not None else None,
+            "rank_5": int(row["rank_5"]) if row["rank_5"] is not None else None,
+            "rank_pct_20": _round(row["rank_pct_20"], 6),
+            "rank_pct_5": _round(row["rank_pct_5"], 6),
+            "relative_strength_20": _round(row["relative_strength_20"], 2),
+            "relative_strength_5": _round(row["relative_strength_5"], 2),
+            "history_basis": row["history_basis"],
+        }
+    return regime_map
+
+
+def attach_sector_regime(
+    context: dict,
+    state_db_path: Path | str = MARKET_REGIME_DB_PATH,
+) -> dict:
+    """Attach read-only market_regime SW L2 strength context onto candidates without changing scores/ranks."""
+    trade_date = (context.get("meta") or {}).get("trade_date")
+    regime_map = load_sw_l2_regime_map(trade_date, state_db_path=state_db_path)
+    seen_ids: set[int] = set()
+    for bucket in ("inflow_sectors", "outflow_sectors", "sectors"):
+        for row in context.get(bucket) or []:
+            if not isinstance(row, dict) or id(row) in seen_ids:
+                continue
+            seen_ids.add(id(row))
+            name = row.get("sw_name")
+            row["sector_regime"] = dict(regime_map[name]) if name in regime_map else None
+    return context
+
+
+def classify_main_order(
+    rows: list[dict],
+    config: dict | None = None,
+    required_dates: list[str] | None = None,
+) -> dict:
     cfg = (config or CONFIG)["main_order"]
     valid = [row for row in rows if row.get("main_net_inflow_ratio") is not None]
+    req = list(required_dates) if required_dates is not None else None
+    valid_dates = {row.get("trade_date") for row in valid if row.get("trade_date")}
+    if req is not None:
+        missing_recent_3d = [d for d in req if d not in valid_dates]
+        recent_3d_complete = len(req) == 3 and not missing_recent_3d
+    else:
+        missing_recent_3d = []
+        recent_3d_complete = len(valid) >= 3
     if not valid:
-        return {"state": "INSUFFICIENT", "latest_ratio": None, "mean_3d_ratio": None, "positive_days_5d": 0, "data_date": None}
+        return {
+            "state": "INSUFFICIENT",
+            "latest_ratio": None,
+            "mean_3d_ratio": None,
+            "positive_days_5d": 0,
+            "data_date": None,
+            "recent_3d_complete": False,
+            "missing_recent_3d_dates": missing_recent_3d,
+        }
     ratios = [float(row["main_net_inflow_ratio"]) for row in valid]
     mean3 = _mean(ratios[-3:])
     positive_days = sum(value > 0 for value in ratios[-5:])
@@ -546,10 +703,17 @@ def classify_main_order(rows: list[dict], config: dict | None = None) -> dict:
         "positive_days_5d": positive_days,
         "momentum_delta": _round(delta),
         "data_date": valid[-1]["trade_date"],
+        "recent_3d_complete": recent_3d_complete,
+        "missing_recent_3d_dates": missing_recent_3d,
     }
 
 
-def classify_stock_capital(stock: dict, rows: list[dict], config: dict | None = None) -> dict:
+def classify_stock_capital(
+    stock: dict,
+    rows: list[dict],
+    config: dict | None = None,
+    trade_dates: list[str] | None = None,
+) -> dict:
     cfg = (config or CONFIG)["stock"]
     amount_ratio = stock.get("amount_ratio_20d")
     turnover_state = (
@@ -581,6 +745,10 @@ def classify_stock_capital(stock: dict, rows: list[dict], config: dict | None = 
         else "DELEVERAGING" if balance_change is not None and balance_change <= -float(cfg["margin_balance_change"])
         else "STABLE" if balance_change is not None else "INSUFFICIENT"
     )
+    margin_date = latest_margin.get("trade_date") if latest_margin else None
+    margin_lag_trade_days = None
+    if trade_dates and margin_date in trade_dates:
+        margin_lag_trade_days = (len(trade_dates) - 1) - trade_dates.index(margin_date)
     return {
         "turnover_state": turnover_state,
         "main_order_state": main_state,
@@ -589,7 +757,9 @@ def classify_stock_capital(stock: dict, rows: list[dict], config: dict | None = 
         "financing_net_buy": _round(margin_net, 2),
         "financing_balance_change": _round(balance_change),
         "main_data_date": latest.get("trade_date") if latest else None,
-        "margin_data_date": latest_margin.get("trade_date") if latest_margin else None,
+        "margin_data_date": margin_date,
+        "margin_lag_trade_days": margin_lag_trade_days,
+        "margin_is_t_minus_1": margin_lag_trade_days == 1,
     }
 
 
@@ -598,7 +768,7 @@ def apply_main_order_adjustments(
     outflow_candidates: list[dict],
     config: dict | None = None,
 ) -> None:
-    """Apply Layer-2 main-order divergence/confirmation adjustments and re-rank each list."""
+    """Apply Layer-2 main-order divergence/confirmation adjustments only when recent 3d data is complete."""
     cfg = (config or CONFIG)["turnover"]
     in_cfg = cfg["inflow"]
     out_cfg = cfg["outflow"]
@@ -606,11 +776,17 @@ def apply_main_order_adjustments(
     inflow_states = {"INFLOW_PERSISTENT", "INFLOW_ACCELERATING"}
 
     for candidate in inflow_candidates:
-        mo_state = (candidate.get("main_order") or {}).get("state")
+        mo = candidate.get("main_order") or {}
+        mo_state = mo.get("state")
+        mo_rank_eligible = bool(mo.get("recent_3d_complete", True))
         base_score = float(candidate.get("base_flow_score", candidate.get("flow_score") or 0.0))
-        divergence = mo_state in outflow_states
+        divergence = mo_rank_eligible and (mo_state in outflow_states)
         candidate["main_divergence"] = divergence
-        candidate["crowded_warning"] = candidate.get("flow_state") == "SURGE_INFLOW" and mo_state in inflow_states
+        candidate["crowded_warning"] = (
+            mo_rank_eligible
+            and candidate.get("flow_state") == "SURGE_INFLOW"
+            and mo_state in inflow_states
+        )
         adjusted = max(0.0, base_score - float(in_cfg["main_outflow_divergence_penalty"])) if divergence else base_score
         candidate["flow_score"] = _round(adjusted, 2)
         candidate["migration_score"] = candidate["flow_score"]
@@ -623,9 +799,11 @@ def apply_main_order_adjustments(
         row["rank"] = rank
 
     for candidate in outflow_candidates:
-        mo_state = (candidate.get("main_order") or {}).get("state")
+        mo = candidate.get("main_order") or {}
+        mo_state = mo.get("state")
+        mo_rank_eligible = bool(mo.get("recent_3d_complete", True))
         base_score = float(candidate.get("base_flow_score", candidate.get("flow_score") or 0.0))
-        confirmed = mo_state in outflow_states
+        confirmed = mo_rank_eligible and (mo_state in outflow_states)
         candidate["main_outflow_confirmed"] = confirmed
         adjusted = min(100.0, base_score + float(out_cfg["main_outflow_confirm_bonus"])) if confirmed else base_score
         candidate["flow_score"] = _round(adjusted, 2)
@@ -666,13 +844,13 @@ def build_threshold_reference(config: dict | None = None) -> dict:
             {"metric": "流入：5日相对承接分位", "standard": f"权重 {pct(in_c['score_weights']['rel_cmf_5d'])}", "meaning": "资金买盘承接强度相对全市场的优势"},
             {"metric": "流入：5v20温和抬升分位", "standard": f"权重 {pct(in_c['score_weights']['share_lift_5v20_capped'])}（上限 {pct(in_c['lift_score_cap'])}）", "meaning": "对极端暴量封顶，防止情绪高潮挤掉温和吸筹"},
             {"metric": "流入：5v60稳态水位 & 扩散", "standard": f"权重 {pct(in_c['score_weights']['share_lift_5v60'])} + {pct(in_c['score_weights']['breadth_5d'])}", "meaning": "兼顾持续主线水位与成分股扩散质量"},
-            {"metric": "流入加减分调整", "standard": f"早期潜伏 +{float(in_c['early_bonus']):g} · 放量加速 −{float(in_c['surge_penalty']):g} · 单股主导 −{float(t['concentration_penalty']):g} · 主力背离 −{float(in_c['main_outflow_divergence_penalty']):g}", "meaning": "优先凸显温和潜伏；主力持续流出自动置底警示"},
+            {"metric": "流入加减分调整", "standard": f"温和初显 +{float(in_c['early_bonus']):g} · 放量过热 −{float(in_c['surge_penalty']):g} · 单股主导 −{float(t['concentration_penalty']):g} · 主力背离 −{float(in_c['main_outflow_divergence_penalty']):g}", "meaning": "优先凸显温和初显；放量过热自动降权提示短线拥挤；主力持续流出置底警示"},
             {"metric": "流出：负相对承接 & 压力", "standard": f"权重 {pct(out_c['score_weights']['neg_rel_cmf_5d'])} / {pct(out_c['score_weights']['volume_pressure'])} / {pct(out_c['score_weights']['rel_neg_days_5d'])}", "meaning": f"放量派发 +{float(out_c['distribution_bonus']):g} · 主力共振流出 +{float(out_c['main_outflow_confirm_bonus']):g}"},
         ],
         "state_rules": [
-            {"scope": "板块流入状态", "state": "早期潜伏", "standard": f"通过流入准入；前20日份额/60日中位 ≤ {float(in_c['early_prior20_vs_60_max']):g}x 且未暴量", "meaning": "价格与成交尚未拥挤，出现温和放量承接的早期线索"},
-            {"scope": "板块流入状态", "state": "持续承接", "standard": "通过流入准入；此前已活跃且保持温和放量与正承接", "meaning": "活跃主线或强势方向继续获得资金接力"},
-            {"scope": "板块流入状态", "state": "放量加速", "standard": f"5v20 ≥ {pct(in_c['surge_lift_5v20_min'])} 或 5v60 ≥ {pct(in_c['surge_lift_5v60_min'])} 或单日放量 ≥ {pct(in_c['surge_lift_1v20_min'])}", "meaning": "资金显著加速或处于高换手拥挤区，留意短线高潮节奏"},
+            {"scope": "板块流入状态", "state": "温和初显", "standard": f"通过流入准入；前20日份额/60日中位 ≤ {float(in_c['early_prior20_vs_60_max']):g}x 且未暴量", "meaning": "前期成交平淡、刚出现温和放量承接的早期雷达线索，宜结合价格位置与个股结构观察"},
+            {"scope": "板块流入状态", "state": "持续承接", "standard": "通过流入准入；此前已活跃且保持温和放量与正承接", "meaning": "活跃主线或强势方向继续获得温和资金接力，趋势延续性较稳"},
+            {"scope": "板块流入状态", "state": "放量过热", "standard": f"5v20 ≥ {pct(in_c['surge_lift_5v20_min'])} 或 5v60 ≥ {pct(in_c['surge_lift_5v60_min'])} 或单日放量 ≥ {pct(in_c['surge_lift_1v20_min'])}", "meaning": "短线成交显著过热、筹码趋于一致，板块层面防追高回落，重节奏而非追涨"},
             {"scope": "板块流出警示", "state": "放量派发", "standard": f"高活跃下放量且 rCMF5 ≤ {float(out_c['distribution_rel_cmf_5d_max']):g} 或单日放量砸盘", "meaning": "放量但日内承接偏弱，警惕高位分歧与派发"},
             {"scope": "板块流出警示", "state": "退潮失血", "standard": f"原高活跃后 5v5 ≤ {signed_pct(out_c['retreat_share_chg_5v5_max'])} 且 rCMF5 ≤ {float(out_c['retreat_rel_cmf_5d_max']):g}", "meaning": "成交份额明显撤离且收盘走弱（缩量正承接洗盘不触发）"},
             {"scope": "板块主力资金", "state": "流入增强", "standard": f"3日均值 ≥ {pct(main['inflow_ratio'])}；动量增量 ≥ {pct(main['acceleration_delta'])}", "meaning": "盘口主力净流入且加速；高位加速时需留意一致拥挤"},
@@ -691,8 +869,8 @@ def build_threshold_reference(config: dict | None = None) -> dict:
             {"scope": "个股融资资金", "state": "融资增加", "standard": f"区间融资余额变化 ≥ {pct(stock['margin_balance_change'])}", "meaning": "杠杆资金余额增加（两融通常为 T-1 日数据）"},
             {"scope": "个股融资资金", "state": "融资稳定", "standard": f"区间融资余额变化在 -{pct(stock['margin_balance_change'])} 至 {pct(stock['margin_balance_change'])} 之间", "meaning": "融资余额没有显著变化"},
             {"scope": "个股融资资金", "state": "融资下降", "standard": f"区间融资余额变化 ≤ -{pct(stock['margin_balance_change'])}", "meaning": "杠杆资金余额减少"},
-            {"scope": "数据质量", "state": "单股主导", "standard": f"Top1 成交占比 > {pct(t['top1_concentration_limit'])}", "meaning": "单只股票占行业成交过高；承接计算已封顶25%并扣分降权"},
-            {"scope": "数据质量", "state": "主力背离", "standard": "流入候选但板块主力为持续/加速流出", "meaning": "量价收强但盘口大单持续撤离，自动置底并提示风险"},
+            {"scope": "数据质量", "state": "单股主导", "standard": f"Top1 成交占比 > {pct(t['top1_concentration_limit'])}", "meaning": f"单只股票占行业成交过高；承接计算按实际生效上限（max({pct(t['cmf_stock_weight_cap'])}, 1/有效成员数)）封顶，流入侧另扣分降权"},
+            {"scope": "数据质量", "state": "主力背离", "standard": "流入候选且近3日板块主力完整为持续/加速流出", "meaning": "量价收强但盘口大单持续撤离，自动置底并提示风险；主力不足3日或过期时不参与排序"},
             {"scope": "数据质量", "state": "映射不足", "standard": "申万—财富通映射为 weak/unavailable", "meaning": "跳过板块主力资金；仍可直接查询前5只核心个股的主力与融资资金"},
             {"scope": "数据质量", "state": "数据待补", "standard": "缓存缺少所需字段或有效日期", "meaning": "保持空值，不解释为资金平衡"},
         ],
@@ -715,7 +893,13 @@ def _mapping_metadata(service: CapitalDataService, candidates: list[dict], as_of
             }
 
 
-def _decorate_stock_rows(service: CapitalDataService, candidate: dict, start: str, end: str) -> None:
+def _decorate_stock_rows(
+    service: CapitalDataService,
+    candidate: dict,
+    start: str,
+    end: str,
+    trade_dates: list[str] | None = None,
+) -> None:
     codes = [item["code"] for item in candidate["top_stocks"]]
     if not codes:
         return
@@ -728,19 +912,22 @@ def _decorate_stock_rows(service: CapitalDataService, candidate: dict, start: st
     result = cached_service.fetch_stock_capital(codes, start, end)
     for stock in candidate["top_stocks"]:
         rows = result.get("stocks", {}).get(stock["code"], {}).get("rows", [])
-        stock.update(classify_stock_capital(stock, rows))
+        stock.update(classify_stock_capital(stock, rows, trade_dates=trade_dates))
 
 
 def select_stock_check_candidates(candidates: list[dict], config: dict | None = None) -> tuple[list[dict], list[dict], list[dict]]:
     main_confirmed = [
         candidate for candidate in candidates
-        if (
-            candidate.get("flow_direction") != "OUTFLOW"
-            and candidate["main_order"]["state"] in {"INFLOW_ACCELERATING", "INFLOW_PERSISTENT", "INFLOW_WEAKENING"}
-        )
-        or (
-            candidate.get("flow_direction") == "OUTFLOW"
-            and candidate["main_order"]["state"] in {"OUTFLOW_ACCELERATING", "OUTFLOW_PERSISTENT", "OUTFLOW_WEAKENING"}
+        if bool((candidate.get("main_order") or {}).get("recent_3d_complete", True))
+        and (
+            (
+                candidate.get("flow_direction") != "OUTFLOW"
+                and candidate["main_order"]["state"] in {"INFLOW_ACCELERATING", "INFLOW_PERSISTENT", "INFLOW_WEAKENING"}
+            )
+            or (
+                candidate.get("flow_direction") == "OUTFLOW"
+                and candidate["main_order"]["state"] in {"OUTFLOW_ACCELERATING", "OUTFLOW_PERSISTENT", "OUTFLOW_WEAKENING"}
+            )
         )
     ]
     mapping_fallback = [
@@ -757,6 +944,7 @@ def build_observer_context(
     market_db_path: Path | str = MARKET_DB_PATH,
     capital_db_path: Path | str = CAPITAL_DB_PATH,
     config: dict | None = None,
+    market_regime_db_path: Path | str = MARKET_REGIME_DB_PATH,
 ) -> dict:
     cfg = config or CONFIG
     turnover = calculate_turnover_candidates(as_of, market_db_path, cfg)
@@ -785,16 +973,27 @@ def build_observer_context(
     finally:
         market_conn.close()
     start = dates[0]
+    required_main_dates = dates[-3:]
+    previous_trade_date = dates[-2] if len(dates) >= 2 else None
     errors = []
 
     # Priority 1: sector main order for ALL inflow + outflow mapped candidates
     for candidate in all_candidates:
         mapping_quality = candidate["mapping"]["quality"]
         if mapping_quality not in {"high", "usable"}:
-            candidate["main_order"] = {"state": "MAPPING_UNRELIABLE", "data_date": None}
+            candidate["main_order"] = {
+                "state": "MAPPING_UNRELIABLE",
+                "data_date": None,
+                "recent_3d_complete": False,
+                "missing_recent_3d_dates": list(required_main_dates),
+            }
             continue
         result = service.fetch_sector_capital(candidate["sw_code"], start, turnover["trade_date"])
-        candidate["main_order"] = classify_main_order(result.get("rows", []), cfg)
+        candidate["main_order"] = classify_main_order(
+            result.get("rows", []),
+            cfg,
+            required_dates=required_main_dates,
+        )
         cache_only_miss = not fetch and result.get("status") == "budget_exhausted" and not result.get("rows")
         candidate["main_order"]["fetch_status"] = "cache_missing" if cache_only_miss else result.get("status")
         if not cache_only_miss:
@@ -827,15 +1026,16 @@ def build_observer_context(
         else:
             reason = "turnover_candidate"
         candidate["stock_check_reason"] = reason
-        _decorate_stock_rows(service, candidate, start, turnover["trade_date"])
+        _decorate_stock_rows(service, candidate, start, turnover["trade_date"], trade_dates=dates)
 
     status = "partial" if errors or (fetch and budget.used >= budget.maximum_requests) else "complete"
     in_limit = int(cfg["turnover"]["inflow"]["maximum_candidates"])
     out_limit = int(cfg["turnover"]["outflow"]["maximum_candidates"])
-    return {
+    context = {
         "meta": {
             "strategy_version": cfg["strategy_version"],
             "trade_date": turnover["trade_date"],
+            "previous_trade_date": previous_trade_date,
             "snapshot_date": turnover["snapshot_date"],
             "generated_for": "capital_dashboard",
             "fetch_enabled": fetch,
@@ -867,6 +1067,7 @@ def build_observer_context(
         "inflow_sectors": inflow_candidates,
         "outflow_sectors": outflow_candidates,
     }
+    return attach_sector_regime(context, state_db_path=market_regime_db_path)
 
 
 def _load_dashboard_index() -> dict:
@@ -997,6 +1198,28 @@ def update_etf(target: str, *, fetch: bool, backfill: bool = False, anchors: boo
         return result
 
 
+def sync_regime_for_date(
+    target: str,
+    state_db_path: Path | str = MARKET_REGIME_DB_PATH,
+) -> dict:
+    """Attach same-day market_regime SW L2 context onto an existing capital archive (0 external calls)."""
+    iso = normalize_date_arg(target)
+    archive = OUTPUT_DIR / f"capital_observer_{_stamp(iso)}.json"
+    if not archive.exists():
+        raise FileNotFoundError(f"缺少当日资金观测档案: {archive}")
+    context = json.loads(archive.read_text(encoding="utf-8"))
+    attach_sector_regime(context, state_db_path=state_db_path)
+    write_outputs(context)
+    inflow = context.get("inflow_sectors", context.get("sectors", []))
+    outflow = context.get("outflow_sectors", [])
+    return {
+        "trade_date": (context.get("meta") or {}).get("trade_date") or iso,
+        "attached_inflow": sum(1 for row in inflow if row.get("sector_regime")),
+        "attached_outflow": sum(1 for row in outflow if row.get("sector_regime")),
+        "total_candidates": len(inflow) + len(outflow),
+    }
+
+
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(description="独立资金观测业务层")
     sub = root.add_subparsers(dest="command", required=True)
@@ -1005,6 +1228,8 @@ def parser() -> argparse.ArgumentParser:
     run.add_argument("--fetch", action="store_true", help="显式允许按预算调用妙想")
     run.add_argument("--max-mx-requests", type=int)
     run.add_argument("--dry-run", action="store_true")
+    sync = sub.add_parser("sync-regime", help="零请求附挂同日市场板块阶段并刷新资金面板包")
+    sync.add_argument("--date")
     sub.add_parser("publish-dashboard", help="从本地归档重建面板数据包")
     etf = sub.add_parser("etf-refresh", help="定向补取并发布宽基ETF申赎")
     etf.add_argument("--date", required=True)
@@ -1025,6 +1250,9 @@ def main() -> int:
             print(json.dumps({"outputs": publish_archives()}, ensure_ascii=False, indent=2))
             return 0
         target = normalize_date_arg(args.date) if args.date else expected_trade_date()
+        if args.command == "sync-regime":
+            print(json.dumps(sync_regime_for_date(target), ensure_ascii=False, indent=2))
+            return 0
         if args.command == "etf-refresh":
             history_errors = []
             if args.weekly_from:

@@ -1784,9 +1784,33 @@ def call_market_llm_analysis(report: dict) -> dict:
     return {"status": "failed", "reason": last_error, "provider": endpoint.provider, "model": model, "analysis": ""}
 
 
-def build_market_context(report: dict, sectors: list[dict], stocks: list[dict], state_conn: sqlite3.Connection, as_of: str) -> dict:
+def _load_sw_l2_capital_flow(as_of: str, market_db_path: Path | str | None = None) -> dict[str, dict]:
+    """Read-only Layer-1 SW L2 turnover/absorption flow for dashboard overlay (zero external calls)."""
+    try:
+        from scripts.capital_observer import MARKET_DB_PATH, calculate_sw_l2_flow_map
+        return calculate_sw_l2_flow_map(as_of, market_db_path=market_db_path or MARKET_DB_PATH)
+    except Exception:
+        return {}
+
+
+def build_market_context(
+    report: dict,
+    sectors: list[dict],
+    stocks: list[dict],
+    state_conn: sqlite3.Connection,
+    as_of: str,
+    market_db_path: Path | str | None = None,
+) -> dict:
     kinds = ("industry_sw_l1", "industry_sw_l2", "gn", "fg")
-    rankings = {kind: [row for row in sectors if row["block_type"] == kind][:20] for kind in kinds}
+    sw_l2_flow = _load_sw_l2_capital_flow(as_of, market_db_path=market_db_path)
+    rankings = {}
+    for kind in kinds:
+        rows = [dict(row) for row in sectors if row["block_type"] == kind][:20]
+        if kind == "industry_sw_l2" and sw_l2_flow:
+            for row in rows:
+                flow = sw_l2_flow.get(row["block_name"])
+                row["capital_flow"] = dict(flow) if flow else None
+        rankings[kind] = rows
     selected = {(kind, row["block_name"]) for kind, rows in rankings.items() for row in rows}
     history = pd.read_sql_query("""SELECT trade_date,block_kind,block_name,rank_1,rank_20,rank_5,rank_pct_20,rank_pct_5,
         return_1,return_5,return_20,relative_strength_1,relative_strength_5,relative_strength_20,daily_score,
@@ -1861,6 +1885,33 @@ def write_dashboard_data(report: dict, sectors: list[dict], stocks: list[dict], 
         legacy_path.unlink()
 
 
+def sync_capital_flow_context(as_of: str, market_db_path: Path | str | None = None) -> dict:
+    """Attach read-only Layer-1 SW L2 capital flow onto an existing market_context without rerunning LLM."""
+    stamp = today_stamp(as_of)
+    ctx_path = DATA_OUTPUT_DIR / f"market_context_{stamp}.json"
+    if not ctx_path.exists():
+        raise FileNotFoundError(f"缺少市场上下文: {ctx_path}")
+    context = json.loads(ctx_path.read_text(encoding="utf-8"))
+    sw_l2_flow = _load_sw_l2_capital_flow(as_of, market_db_path=market_db_path)
+    attached = 0
+    rows = ((context.get("sector_rankings") or {}).get("industry_sw_l2") or [])
+    for row in rows:
+        flow = sw_l2_flow.get(row.get("block_name"))
+        row["capital_flow"] = dict(flow) if flow else None
+        if flow:
+            attached += 1
+    ctx_path.write_text(json.dumps(context, ensure_ascii=False, indent=2), encoding="utf-8")
+    month_dir = DASHBOARD_DATA_DIR / f"20{stamp[:4]}"
+    month_dir.mkdir(parents=True, exist_ok=True)
+    (month_dir / f"market_context_{stamp}.js").write_text(
+        "window.QUANT_DASHBOARD_MARKET_CONTEXTS = window.QUANT_DASHBOARD_MARKET_CONTEXTS || {};\n"
+        f"window.QUANT_DASHBOARD_MARKET_CONTEXTS[{json.dumps(stamp)}] = "
+        + json.dumps(context, ensure_ascii=False) + ";\n",
+        encoding="utf-8",
+    )
+    return {"trade_date": as_of, "attached_sw_l2": attached, "total_sw_l2": len(rows)}
+
+
 def publish_dashboard_archives() -> list[str]:
     DASHBOARD_DATA_DIR.mkdir(parents=True, exist_ok=True)
     available = sorted(path.stem.rsplit("_", 1)[-1] for path in DATA_OUTPUT_DIR.glob("market_context_*.json") if path.stem.rsplit("_", 1)[-1] >= DASHBOARD_START_DATE)
@@ -1929,6 +1980,7 @@ def main() -> int:
     for name in ("init", "update"):
         cmd = sub.add_parser(name); cmd.add_argument("--date"); cmd.add_argument("--lookback", type=int, default=CONFIG["data"]["initial_lookback_days"]); cmd.add_argument("--max-codes", type=int); cmd.add_argument("--resume", action="store_true")
     run = sub.add_parser("run"); run.add_argument("--date"); run.add_argument("--no-llm", action="store_true"); run.add_argument("--allow-snapshot-fallback", action="store_true"); run.add_argument("--reuse-existing-mainline", action="store_true")
+    sync_cf = sub.add_parser("sync-capital-flow"); sync_cf.add_argument("--date")
     sub.add_parser("status"); sub.add_parser("publish-dashboard")
     args = parser.parse_args()
     if args.command in {"init", "update"}:
@@ -1948,6 +2000,9 @@ def main() -> int:
         return 0
     if args.command == "publish-dashboard":
         print(json.dumps({"available": publish_dashboard_archives()}, ensure_ascii=False)); return 0
+    if args.command == "sync-capital-flow":
+        as_of = resolve_as_of(args.date)
+        print(json.dumps(sync_capital_flow_context(as_of), ensure_ascii=False, indent=2)); return 0
     conn = connect_db(); create_schema(conn)
     state_conn = connect_state_db()
     try:

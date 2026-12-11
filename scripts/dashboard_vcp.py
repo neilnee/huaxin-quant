@@ -58,7 +58,11 @@ CONTRACTION_DISPLAY_FIELDS = (
 SECTOR_DISPLAY_FIELDS = (
     "block_name", "sector_state", "sector_phase", "sector_health", "sector_health_level",
     "sector_health_score", "short_pulse", "data_status", "rank_20", "relative_strength_20",
-    "history_basis",
+    "history_basis", "capital_flow",
+)
+CAPITAL_FLOW_DISPLAY_FIELDS = (
+    "flow_direction", "flow_state", "share_lift_5v20", "rel_cmf_5d",
+    "rel_pos_days_5d", "rel_neg_days_5d", "concentrated",
 )
 
 
@@ -110,10 +114,30 @@ def compact_contractions(items) -> list:
     ]
 
 
+def compact_capital_flow(flow) -> dict | None:
+    if not isinstance(flow, dict):
+        return None
+    return {field: flow[field] for field in CAPITAL_FLOW_DISPLAY_FIELDS if field in flow}
+
+
+def _load_sw_l2_capital_flow(run_date: str) -> dict[str, dict]:
+    """Read-only Layer-1 SW L2 turnover/absorption flow for VCP sector bar (zero external calls)."""
+    if not run_date or not MARKET_DATA_DB.exists():
+        return {}
+    try:
+        from scripts.capital_observer import calculate_sw_l2_flow_map
+        return calculate_sw_l2_flow_map(run_date, market_db_path=MARKET_DATA_DB)
+    except Exception:
+        return {}
+
+
 def compact_sector(sector) -> dict:
     if not isinstance(sector, dict):
         return {}
-    return {field: sector[field] for field in SECTOR_DISPLAY_FIELDS if field in sector}
+    result = {field: sector[field] for field in SECTOR_DISPLAY_FIELDS if field in sector}
+    if "capital_flow" in result:
+        result["capital_flow"] = compact_capital_flow(result["capital_flow"])
+    return result
 
 
 def normalize_date(value: str) -> str:
@@ -177,6 +201,12 @@ def display_vcp_text(value):
 def load_industry_context(codes: list[str], run_date: str) -> dict[str, dict]:
     if not codes:
         return {}
+    sw_l2_flow = _load_sw_l2_capital_flow(run_date)
+    def _with_flow(name: str, sector_row: dict | None) -> dict:
+        row = dict(sector_row or {})
+        if name and name in sw_l2_flow:
+            row["capital_flow"] = sw_l2_flow[name]
+        return row
     date_yy = run_date.replace("-", "")[2:] if len(run_date.replace("-", "")) == 8 else run_date.replace("-", "")
     stock_path = MARKET_OUTPUT_DIR / f"stock_strength_{date_yy}.csv"
     sector_path = MARKET_OUTPUT_DIR / f"sector_heat_{date_yy}.csv"
@@ -197,7 +227,7 @@ def load_industry_context(codes: list[str], run_date: str) -> dict[str, dict]:
         return {
             code: {
                 "sw_l2_name": row.get("sw_l2_name", ""),
-                "sector": sector_by_name.get(row.get("sw_l2_name", ""), {}),
+                "sector": _with_flow(row.get("sw_l2_name", ""), sector_by_name.get(row.get("sw_l2_name", ""), {})),
             }
             for code, row in rows.items()
         }
@@ -231,7 +261,13 @@ def load_industry_context(codes: list[str], run_date: str) -> dict[str, dict]:
     except sqlite3.Error:
         return {}
     sector_by_name = {row["block_name"]: dict(row) for row in sector_rows}
-    return {row["code"]: {"sw_l2_name": row["industry_name"] or "", "sector": sector_by_name.get(row["industry_name"], {})} for row in rows}
+    return {
+        row["code"]: {
+            "sw_l2_name": row["industry_name"] or "",
+            "sector": _with_flow(row["industry_name"] or "", sector_by_name.get(row["industry_name"], {})),
+        }
+        for row in rows
+    }
 
 
 def compact_candidate(row: dict, quant: dict, industry: dict) -> dict:

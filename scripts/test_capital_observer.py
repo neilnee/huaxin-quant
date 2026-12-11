@@ -9,7 +9,9 @@ from scripts.capital_observer import (
     _capped_sector_cmf,
     _stock_clv,
     apply_main_order_adjustments,
+    attach_sector_regime,
     build_threshold_reference,
+    calculate_sw_l2_flow_map,
     calculate_turnover_candidates,
     classify_main_order,
     classify_stock_capital,
@@ -205,7 +207,8 @@ class CapitalObserverTests(unittest.TestCase):
         inflow_entry = {row["metric"]: row["standard"] for row in reference["inflow_entry_rules"]}
         self.assertIn("5日份额抬升", inflow_entry)
         self.assertEqual(inflow_entry["5日放量扩散度"], "≥ 25%")
-        self.assertTrue(any(row["state"] == "早期潜伏" for row in reference["state_rules"]))
+        self.assertTrue(any(row["state"] == "温和初显" for row in reference["state_rules"]))
+        self.assertTrue(any(row["state"] == "放量过热" for row in reference["state_rules"]))
         self.assertTrue(any(row["state"] == "放量派发" for row in reference["state_rules"]))
         self.assertTrue(any(row["state"] == "主力背离" for row in reference["state_rules"]))
         self.assertTrue(any(row["state"] == "融资增加" for row in reference["state_rules"]))
@@ -220,6 +223,197 @@ class CapitalObserverTests(unittest.TestCase):
         self.assertEqual([row["sw_code"] for row in main_confirmed], ["X1", "X3"])
         self.assertEqual([row["sw_code"] for row in selected], ["X1", "X2", "X3"])
         self.assertEqual([row["sw_code"] for row in fallback], ["X2"])
+
+    def test_stale_or_incomplete_main_order_does_not_adjust_ranking(self):
+        required = ["2026-07-03", "2026-07-04", "2026-07-05"]
+        # Stale: missing 2026-07-05 (latest observation day)
+        stale_rows = [
+            {"trade_date": "2026-07-02", "main_net_inflow_ratio": -0.02},
+            {"trade_date": "2026-07-03", "main_net_inflow_ratio": -0.02},
+            {"trade_date": "2026-07-04", "main_net_inflow_ratio": -0.02},
+        ]
+        stale_mo = classify_main_order(stale_rows, self.config, required_dates=required)
+        self.assertEqual(stale_mo["state"], "OUTFLOW_PERSISTENT")
+        self.assertEqual(stale_mo["data_date"], "2026-07-04")
+        self.assertFalse(stale_mo["recent_3d_complete"])
+        self.assertEqual(stale_mo["missing_recent_3d_dates"], ["2026-07-05"])
+
+        # Short: only 2 valid days including latest
+        short_rows = [
+            {"trade_date": "2026-07-04", "main_net_inflow_ratio": -0.02},
+            {"trade_date": "2026-07-05", "main_net_inflow_ratio": -0.02},
+        ]
+        short_mo = classify_main_order(short_rows, self.config, required_dates=required)
+        self.assertEqual(short_mo["state"], "OUTFLOW_PERSISTENT")
+        self.assertFalse(short_mo["recent_3d_complete"])
+
+        inflow = [
+            {"sw_code": "X1", "flow_direction": "INFLOW", "flow_state": "EARLY_INFLOW", "flow_score": 88.0, "base_flow_score": 88.0, "main_order": stale_mo},
+            {"sw_code": "X2", "flow_direction": "INFLOW", "flow_state": "EARLY_INFLOW", "flow_score": 72.0, "base_flow_score": 72.0, "main_order": {"state": "BALANCED", "recent_3d_complete": True}},
+        ]
+        outflow = [
+            {"sw_code": "X3", "flow_direction": "OUTFLOW", "flow_state": "DISTRIBUTION", "flow_score": 70.0, "base_flow_score": 70.0, "main_order": {"state": "BALANCED", "recent_3d_complete": True}},
+            {"sw_code": "X4", "flow_direction": "OUTFLOW", "flow_state": "DISTRIBUTION", "flow_score": 68.0, "base_flow_score": 68.0, "main_order": short_mo},
+        ]
+        apply_main_order_adjustments(inflow, outflow, self.config)
+        # Neither stale nor <3d main_order should alter ranking or scores
+        self.assertEqual([r["sw_code"] for r in inflow], ["X1", "X2"])
+        self.assertFalse(inflow[0]["main_divergence"])
+        self.assertEqual(inflow[0]["flow_score"], 88.0)
+        self.assertEqual([r["sw_code"] for r in outflow], ["X3", "X4"])
+        self.assertFalse(outflow[1]["main_outflow_confirmed"])
+        self.assertEqual(outflow[1]["flow_score"], 68.0)
+
+    def test_missing_turnover_days_skipped_from_cmf_counts_and_zero_latest_excluded(self):
+        conn = sqlite3.connect(self.db_path)
+        dates = [f"2026-06-{day:02d}" for day in range(1, 31)]
+        # Make market anchor (X1005) close weak on last 5 days so mkt_cmf < 0
+        for d in dates[-5:]:
+            conn.execute(
+                "UPDATE daily_bars SET close=9.55 WHERE code IN ('000017','000018','000019','000020') AND trade_date=?",
+                (d,),
+            )
+        # Add X1006: 3 of last 5 days have zero turnover (missing valid turnover), only 2 valid days
+        conn.execute("INSERT INTO industry_definitions VALUES(?,?,?,?)", (dates[-1], "sw", "X1006", "缺日行业"))
+        for idx in range(21, 25):
+            code = f"{idx:06d}"
+            conn.execute("INSERT INTO securities VALUES(?,?)", (code, f"N{code}"))
+            conn.execute("INSERT INTO stock_industries VALUES(?,?,?)", (dates[-1], code, "X100601"))
+            for offset, d in enumerate(dates):
+                if offset in (25, 26, 27):
+                    amt, close = 0.0, 10.0  # No valid turnover on 3 of last 5 days
+                elif offset in (28, 29):
+                    amt, close = 500.0, 10.45  # Valid positive turnover on only 2 days
+                else:
+                    amt, close = 150.0, 10.0
+                conn.execute("INSERT INTO daily_bars VALUES(?,?,?,?,?,?,?)", (code, d, 10.0, 10.5, 9.5, close, amt))
+        # Also zero out 1 of 4 stocks on latest day in X1001 -> coverage drops to 3/4 = 0.75 < 0.90
+        conn.execute("UPDATE daily_bars SET amount=0.0 WHERE code='000004' AND trade_date=?", (dates[-1],))
+        conn.commit()
+        conn.close()
+
+        result = calculate_turnover_candidates("2026-06-30", self.db_path, self.config)
+        inflow_codes = {r["sw_code"] for r in result["inflow_candidates"]}
+        # X1006 only has 2 valid days in last 5 -> must NOT pass >=3 positive days gate
+        self.assertNotIn("X1006", inflow_codes)
+        # X1001 now only has 3/4 positive-turnover stocks on latest day -> coverage 75% < 90% -> excluded
+        self.assertNotIn("X1001", inflow_codes)
+
+        # Lower coverage gate to inspect X1001 directly: effective=3, effective_cap=1/3, zero-amount stock excluded
+        relaxed = copy.deepcopy(self.config)
+        relaxed["turnover"]["minimum_data_coverage"] = 0.70
+        res2 = calculate_turnover_candidates("2026-06-30", self.db_path, relaxed)
+        x1 = next(r for r in res2["inflow_candidates"] if r["sw_code"] == "X1001")
+        self.assertEqual(x1["effective_members"], 3)
+        self.assertAlmostEqual(x1["cmf_weight_cap_effective"], 0.3333, places=4)
+        self.assertNotIn("000004", [s["code"] for s in x1["top_stocks"]])
+
+    def test_concentration_penalized_flag_matches_direction(self):
+        # Make X1001 (inflow) and X1002 (outflow) both have Top1 > 45% on latest day
+        conn = sqlite3.connect(self.db_path)
+        conn.execute("UPDATE daily_bars SET amount=1200.0 WHERE code='000001' AND trade_date='2026-06-30'")
+        conn.execute("UPDATE daily_bars SET amount=1400.0 WHERE code='000005' AND trade_date='2026-06-30'")
+        conn.commit()
+        conn.close()
+        result = calculate_turnover_candidates("2026-06-30", self.db_path, self.config)
+        x1 = next(r for r in result["inflow_candidates"] if r["sw_code"] == "X1001")
+        x2 = next(r for r in result["outflow_candidates"] if r["sw_code"] == "X1002")
+        self.assertTrue(x1["concentrated"])
+        self.assertTrue(x1["concentration_penalized"])
+        self.assertEqual(x1["cmf_weight_cap_effective"], 0.25)
+        self.assertTrue(x2["concentrated"])
+        self.assertFalse(x2["concentration_penalized"])
+
+    def test_stock_margin_t_minus_1_requires_confirmed_previous_trading_day(self):
+        trade_dates = ["2026-07-01", "2026-07-02", "2026-07-03", "2026-07-06", "2026-07-07"]
+        stock = {"amount": 1_000_000.0, "amount_ratio_20d": 1.2}
+        # Confirmed T-1 (2026-07-06 on trade_date 2026-07-07 across weekend)
+        res_t1 = classify_stock_capital(
+            stock,
+            [
+                {"trade_date": "2026-07-03", "financing_balance": 100.0},
+                {"trade_date": "2026-07-06", "financing_balance": 105.0},
+            ],
+            self.config,
+            trade_dates=trade_dates,
+        )
+        self.assertEqual(res_t1["margin_lag_trade_days"], 1)
+        self.assertTrue(res_t1["margin_is_t_minus_1"])
+
+        # Stale T-2 (2026-07-03 on trade_date 2026-07-07) must NOT be marked T-1
+        res_t2 = classify_stock_capital(
+            stock,
+            [
+                {"trade_date": "2026-07-02", "financing_balance": 100.0},
+                {"trade_date": "2026-07-03", "financing_balance": 105.0},
+            ],
+            self.config,
+            trade_dates=trade_dates,
+        )
+        self.assertEqual(res_t2["margin_lag_trade_days"], 2)
+        self.assertFalse(res_t2["margin_is_t_minus_1"])
+
+        # Same-day T0 must NOT be marked T-1
+        res_t0 = classify_stock_capital(
+            stock,
+            [
+                {"trade_date": "2026-07-06", "financing_balance": 100.0},
+                {"trade_date": "2026-07-07", "financing_balance": 105.0},
+            ],
+            self.config,
+            trade_dates=trade_dates,
+        )
+        self.assertEqual(res_t0["margin_lag_trade_days"], 0)
+        self.assertFalse(res_t0["margin_is_t_minus_1"])
+
+    def test_sw_l2_flow_map_covers_all_industries_including_neutral(self):
+        flow_map = calculate_sw_l2_flow_map("2026-06-30", self.db_path, self.config)
+        self.assertEqual(set(flow_map), {"潜伏流入", "放量派发", "缩量洗盘", "退潮失血", "平稳对照"})
+        self.assertEqual(flow_map["潜伏流入"]["flow_direction"], "INFLOW")
+        self.assertEqual(flow_map["潜伏流入"]["flow_state"], "EARLY_INFLOW")
+        self.assertEqual(flow_map["放量派发"]["flow_direction"], "OUTFLOW")
+        self.assertEqual(flow_map["放量派发"]["flow_state"], "DISTRIBUTION")
+        self.assertEqual(flow_map["缩量洗盘"]["flow_direction"], "NEUTRAL")
+        self.assertEqual(flow_map["缩量洗盘"]["flow_state"], "NEUTRAL")
+        self.assertIsNone(flow_map["缩量洗盘"]["flow_score"])
+        self.assertEqual(flow_map["退潮失血"]["flow_state"], "RETREAT_OUTFLOW")
+
+    def test_attach_sector_regime_overlays_read_only_without_mutating_scores(self):
+        regime_db = Path(self.tempdir.name) / "market_regime.sqlite"
+        conn = sqlite3.connect(regime_db)
+        conn.executescript(
+            """
+            CREATE TABLE sector_daily_metrics(
+                trade_date TEXT, block_kind TEXT, block_name TEXT,
+                sector_phase TEXT, sector_health TEXT, sector_health_level INTEGER,
+                sector_health_score REAL, sector_policy_tier TEXT, short_pulse INTEGER,
+                data_status TEXT, rank_20 INTEGER, rank_5 INTEGER,
+                rank_pct_20 REAL, rank_pct_5 REAL,
+                relative_strength_20 REAL, relative_strength_5 REAL, history_basis TEXT
+            );
+            """
+        )
+        conn.execute(
+            "INSERT INTO sector_daily_metrics VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            ("2026-06-30", "industry_sw_l2", "潜伏流入", "转强", "转强延续", 1, 0.42, "B", 0, "READY", 8, 5, 0.08, 0.05, 6.5, 3.2, "point_in_time"),
+        )
+        conn.commit()
+        conn.close()
+
+        inflow_row = {"sw_code": "X1001", "sw_name": "潜伏流入", "flow_score": 78.5, "rank": 1}
+        outflow_row = {"sw_code": "X1002", "sw_name": "放量派发", "flow_score": 71.0, "rank": 1}
+        ctx = {
+            "meta": {"trade_date": "2026-06-30"},
+            "sectors": [inflow_row],
+            "inflow_sectors": [inflow_row],
+            "outflow_sectors": [outflow_row],
+        }
+        attach_sector_regime(ctx, state_db_path=regime_db)
+        self.assertEqual(inflow_row["flow_score"], 78.5)
+        self.assertEqual(inflow_row["rank"], 1)
+        self.assertEqual(inflow_row["sector_regime"]["sector_phase"], "转强")
+        self.assertEqual(inflow_row["sector_regime"]["rank_20"], 8)
+        self.assertIsNone(outflow_row["sector_regime"])
 
 
 if __name__ == "__main__":

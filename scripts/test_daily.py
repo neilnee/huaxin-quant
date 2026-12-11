@@ -212,6 +212,21 @@ class DailyCapitalWorkflowTests(unittest.TestCase):
         self.assertNotIn("--reuse-existing-mainline", run.call_args_list[0].args[0])
         self.assertIn("--reuse-existing-mainline", run.call_args_list[1].args[0])
 
+    def test_dashboard_publish_syncs_capital_regime_after_market_publish(self):
+        ok = type("Result", (), {"returncode": 0})()
+        with (
+            patch.object(daily, "run_market_publish", return_value=ok) as market_pub,
+            patch.object(daily, "run_command_with_retries", return_value=ok) as retry_cmd,
+        ):
+            result = daily.run_dashboard_publish(self.DATE)
+        self.assertEqual(result.returncode, 0)
+        market_pub.assert_called_once_with(self.DATE)
+        first_cmd = retry_cmd.call_args_list[0].args[0]
+        self.assertEqual(
+            first_cmd,
+            [sys.executable, "scripts/capital_observer.py", "sync-regime", "--date", "2026-08-10"],
+        )
+
     def test_idempotent_command_retries_once(self):
         failed = type("Result", (), {"returncode": 1})()
         success = type("Result", (), {"returncode": 0})()

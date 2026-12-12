@@ -21,7 +21,7 @@ def main(argv=None):
         "research-handoff": "check-handoff",
         "research-publish": "publish-handoff",
     }
-    parser.add_argument("check", choices=("repository", "daily", *research_commands))
+    parser.add_argument("check", choices=("repository", "daily", "memory", *research_commands))
     parser.add_argument("options", nargs=argparse.REMAINDER)
     args = parser.parse_args(argv)
     if args.check == "repository":
@@ -29,6 +29,12 @@ def main(argv=None):
         return check.main()
 
     try:
+        if args.check == "memory":
+            from scripts import memory_check
+
+            argparse.ArgumentParser(prog=f"{parser.prog} memory").parse_args(args.options)
+            return memory_check.run(check.ROOT, check.SOURCE_REPO)
+
         if args.check == "daily":
             daily_parser = argparse.ArgumentParser(prog=f"{parser.prog} daily")
             daily_parser.add_argument("--date", required=True)

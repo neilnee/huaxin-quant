@@ -1419,7 +1419,7 @@ Bloom 详细规则见 `instructions/signal-bloom.md`。
 - 脚本可批量运行，也可 `--code` 单股运行。
 - 所有核心判断可从 JSON 中复盘，按需导出的 CSV 可查看入选明细。
 
-待优化项见 `TODO.md`。历史版本由 Git 追溯，复盘记录见 `dev_logs/`。
+待优化项见 [改进路线图](../docs/IMPROVEMENT_ROADMAP.md)。历史版本由 Git 追溯，复盘记录见 `dev_logs/`。
 
 V10正式接入的验收范围与衔接记录见[接入方案](../docs/QUANT_V10_INTEGRATION_PLAN.md)。正式评分参数来自`02-quant-score-v10.json`，当前结构与历史锚点统一使用冻结参数；研究与正式记录分开，历史权威输出不回写。
 

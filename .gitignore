@@ -42,5 +42,4 @@ dev_logs/
 daily_research/
 # Private collaboration memory (OneDrive, never tracked)
 /memory
-# TODO.md is now tracked — requirements doc managed with the codebase
 /llm.local.toml

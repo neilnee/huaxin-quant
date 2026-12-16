@@ -389,4 +389,4 @@ python3 scripts/calc_valuation.py cache/calc_params/<code>_<YYMMDD>.json
 
 ---
 
-> 待优化项见 `TODO.md`。引擎常量 / 参数 schema / 函数签名 / 重建脚本所需规格见参考手册 `03-valuation-ref.md`。版本历史由 Git 追溯，复盘记录见 `dev_logs/`。
+> 待优化项见 [改进路线图](../docs/IMPROVEMENT_ROADMAP.md)。引擎常量 / 参数 schema / 函数签名 / 重建脚本所需规格见参考手册 `03-valuation-ref.md`。版本历史由 Git 追溯，复盘记录见 `dev_logs/`。

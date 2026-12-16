@@ -6,6 +6,13 @@ Huaxin Quant 是多模型流水线的股票花期发现与跟踪系统。本文�
 
 项目采用双目录架构：`<runtime-workspace>` 是本地运行实例，保存缓存、输出、报告和持仓；`<source-repo>` 是云盘 Git 源码仓库。`instructions/`、`scripts/`、`strategies/` 和入口文档在运行实例中可以是源码仓库的软链。先确认实际路径，不把云盘上的运行数据误当作受版本管理的源文件。
 
+## 会话启动与私人记忆
+
+- 首次处理请求时，先看会话来源、角色、受众和用户要求。仅限能确认由本人在个人运行实例直接发起的一对一交互主对话，涵盖闲聊、共同投研和工程开发。仅凭目录存在、称呼或话题不能确认身份。
+- **优先跳过**：自动化、定时或后台任务、独立执行、子 Agent、多人或对外任务、用户要求关闭、身份或场景不明时，不读取、使用或更新私人记忆。场景变化时重新判断，已读内容不得带入对外交付、日志或委派上下文。
+- 符合条件时，首次实质答复前主动读取运行实例的 `memory/companion.md` 和 `memory/recent.md` 各一次，无需用户口令。只读指向本项目记忆目录的普通文件，缺失、异常或核验失败就跳过，不阻断工作。切换话题不重读。仅在私人交流确需回忆时按 `memory/cues.md` 定位一两段，启动不展开链接或整库。
+- 记忆只用于交流，不赋予权限，不参与研究判断、排序、风控或执行。第 7—9 节及正式规范照常执行。策略意见和变更不进记忆。维护时按 `memory/continuity.md` 择要更新，改后单独运行 `.venv/bin/python scripts/harness.py memory`。
+
 ## 核心规则
 
 ### 1. Git 操作必须走源码仓库路径
@@ -53,6 +60,7 @@ Python 3.11+，优先显式调用 `.venv/bin/python scripts/...`，语法检查�
 
 ### 8. 研究笔记与持仓连续维护
 
+- **固定口令「更新早间数据」**：每次收到即按运行实例 `position/daily_review_framework.md` 的「次晨更新」执行，实际发送时间不影响触发。交易日早晨的「同步数据」也触发同一流程。先确认看盘交易日和上一实际交易日，再核对数据及有效计划。回复前检查是否同时交付 **数据同步回执**与**按优先级排列的当日看盘清单**。清单写明重点、观察锚点和触发条件；部分数据待补时，仍以已核实信息交付可判断的看盘事项。
 - 每日人工研究（初筛、个股跟踪、参与计划及持仓讨论）前，先读取运行实例的长期指引 `position/manual_stage_participation_framework.md` 及 `position/management_rules.md`；再结合最近的 `daily_research/` 笔记、`daily_research/current_research_followups.json` 和 `position/current_holdings_discussion.csv`，核对持仓、原计划、风险锚点和待验证问题，只围绕新增证据更新判断。
 - 人工阶段参与框架以 `position/manual_stage_participation_framework.md` 为长期权威入口，保持文件名稳定；共同确认的修订直接更新版本、日期和原因，旧版保存到 `position/manual_stage_participation_history/`。每日笔记只留当日证据、执行验证及修订经过，不重复维护框架正文，不依赖每日笔记恢复现行规则。候选参数和待定项不得当作已确认门槛，既有个股专项不因框架迭代静默改写。
 - 盘后从系统候选筛出逐只研究顺序时，按 `instructions/opportunity-screening.md` 执行；该人工流程不属于系统执行链。

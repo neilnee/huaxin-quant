@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +23,8 @@ from scripts.shared import PROJECT_ROOT
 ROOT = Path(PROJECT_ROOT)
 DASHBOARD_DATA_DIR = ROOT / "dashboard" / "data"
 OUTPUT_ROOT = ROOT / "reports" / "ai_daily"
+MARKET_DATA_DB = ROOT / "cache" / "market_data" / "market_data.sqlite"
+MARKET_REGIME_DB = ROOT / "cache" / "market_regime" / "market_regime.sqlite"
 SCHEMA_VERSION = "huaxin_ai_daily_v1.1"
 
 MODULES = {
@@ -232,11 +235,112 @@ def structure_id(code: Any, anchor: Any) -> str | None:
     return f"{normalized_code}:{normalized_anchor}"
 
 
-def build_vcp_items(source_items: list) -> list:
+def load_recent_market_state_hits(
+    date_iso: str,
+    limit: int = 3,
+    db_path: Path | None = None,
+) -> list[dict]:
+    """Read recent N trading days of raw vs confirmed market state from market_regime.sqlite."""
+    target = db_path or MARKET_REGIME_DB
+    if not target or not target.exists():
+        return []
+    try:
+        conn = sqlite3.connect(str(target))
+        rows = conn.execute(
+            """
+            SELECT trade_date, raw_state, confirmed_state, candidate_days, confirmation_days
+            FROM market_state_history
+            WHERE trade_date <= ?
+            ORDER BY trade_date DESC
+            LIMIT ?
+            """,
+            (date_iso, int(limit)),
+        ).fetchall()
+        conn.close()
+    except sqlite3.Error:
+        return []
+    return [
+        {
+            "trade_date": str(r[0]),
+            "raw_state": str(r[1]) if r[1] is not None else None,
+            "confirmed_state": str(r[2]) if r[2] is not None else None,
+            "candidate_days": int(r[3]) if r[3] is not None else None,
+            "confirmation_days": int(r[4]) if r[4] is not None else None,
+        }
+        for r in reversed(rows)
+    ]
+
+
+def load_stock_sw_industries(
+    date_iso: str,
+    db_path: Path | None = None,
+) -> dict[str, dict[str, str | None]]:
+    """Load stock -> Shenwan L1/L2 names for the latest snapshot <= date_iso."""
+    target = db_path or MARKET_DATA_DB
+    if not target or not target.exists():
+        return {}
+    try:
+        conn = sqlite3.connect(str(target))
+        snap_row = conn.execute(
+            "SELECT MAX(snapshot_date) FROM stock_industries WHERE snapshot_date <= ?",
+            (date_iso,),
+        ).fetchone()
+        if not snap_row or not snap_row[0]:
+            conn.close()
+            return {}
+        snap_date = str(snap_row[0])
+        def_snap_row = conn.execute(
+            "SELECT MAX(snapshot_date) FROM industry_definitions WHERE industry_system='sw' AND snapshot_date <= ?",
+            (date_iso,),
+        ).fetchone()
+        def_snap = str(def_snap_row[0]) if def_snap_row and def_snap_row[0] else snap_date
+        sw_names = {
+            str(code): str(name)
+            for code, name in conn.execute(
+                """
+                SELECT industry_code, industry_name
+                FROM industry_definitions
+                WHERE industry_system='sw' AND snapshot_date=?
+                """,
+                (def_snap,),
+            ).fetchall()
+            if code and name
+        }
+        mapping: dict[str, dict[str, str | None]] = {}
+        for stock_code, sw_code in conn.execute(
+            "SELECT code, sw_industry_code FROM stock_industries WHERE snapshot_date=?",
+            (snap_date,),
+        ).fetchall():
+            if not stock_code or not sw_code:
+                continue
+            code_str = str(stock_code).strip()
+            sw_str = str(sw_code).strip()
+            l1_code = sw_str[:3] if len(sw_str) >= 3 else None
+            l2_code = sw_str[:5] if len(sw_str) >= 5 else None
+            mapping[code_str] = {
+                "sw_l1_code": l1_code,
+                "sw_l1_name": sw_names.get(l1_code) if l1_code else None,
+                "sw_l2_code": l2_code,
+                "sw_l2_name": sw_names.get(l2_code) if l2_code else None,
+            }
+        conn.close()
+        return mapping
+    except sqlite3.Error:
+        return {}
+
+
+def build_vcp_items(source_items: list, sw_map: dict[str, dict[str, str | None]] | None = None) -> list:
     items = []
+    sw_lookup = sw_map or {}
     for source in source_items:
         row = dict(source)
         row["sector"] = normalize_vcp_sector(row.get("sector"))
+        code = str(row.get("code") or "").strip()
+        ind = sw_lookup.get(code) or {}
+        if not row.get("sw_l1_name") and ind.get("sw_l1_name"):
+            row["sw_l1_name"] = ind["sw_l1_name"]
+        if not row.get("sw_l2_name") and ind.get("sw_l2_name"):
+            row["sw_l2_name"] = ind["sw_l2_name"]
         anchor = structure_anchor(row)
         row["structure_anchor"] = anchor
         row["structure_id"] = structure_id(row.get("code"), anchor)
@@ -281,11 +385,22 @@ def signal_record_role(signal_kind: Any, signal_type: Any = None) -> str:
     }.get(str(signal_kind or "").strip().upper(), "UNKNOWN")
 
 
-def build_signal_items(source_items: list, vcp_by_code: dict, date_iso: str) -> list:
+def build_signal_items(
+    source_items: list,
+    vcp_by_code: dict,
+    date_iso: str,
+    sw_map: dict[str, dict[str, str | None]] | None = None,
+) -> list:
     items = []
+    sw_lookup = sw_map or {}
     for source in source_items:
         row = dict(source)
         code = str(row.get("code") or "").strip()
+        ind = sw_lookup.get(code) or {}
+        if not row.get("sw_l1_name") and ind.get("sw_l1_name"):
+            row["sw_l1_name"] = ind["sw_l1_name"]
+        if not row.get("sw_l2_name"):
+            row["sw_l2_name"] = row.get("sector_name") or ind.get("sw_l2_name")
         if row.get("schema_version") == "signal_window_v1" or str(row.get("signal_type") or "").upper() in {"ACCUMULATION", "BREAKOUT", "RETEST", "DATA_PENDING"}:
             role = signal_record_role(row.get("signal_kind"), row.get("signal_type"))
             parent_structure_id = structure_id(code, row.get("structure_anchor")) or (vcp_by_code.get(code) or {}).get("structure_id")
@@ -470,14 +585,26 @@ def build_data_quality(contexts: dict, llm_validation: dict) -> dict:
         "status": "complete_with_warnings" if warnings else "complete",
         "warnings": warnings,
         "market_data_status": (market.get("meta") or {}).get("data_status"),
+        "market_llm_validation_status": llm_validation.get("status"),
+        "market_llm_safe_to_use": llm_validation.get("analysis_safe_to_use"),
         "capital_status": (capital.get("meta") or {}).get("status"),
+        "capital_requests_used": (capital.get("meta") or {}).get("requests_used"),
+        "capital_request_budget": (capital.get("meta") or {}).get("request_budget"),
         "capital_errors": (capital.get("meta") or {}).get("errors") or [],
         "signal_capital_errors": (signals.get("meta") or {}).get("capital_errors") or [],
+        "quant_adjustment_warnings": list(quant_stats.get("adjustment_warnings") or []),
         "quant_stats": quant_stats,
     }
 
 
-def build_report(contexts: dict, source_files: dict, date_yy: str, date_iso: str) -> dict:
+def build_report(
+    contexts: dict,
+    source_files: dict,
+    date_yy: str,
+    date_iso: str,
+    market_data_db: Path | None = None,
+    market_regime_db: Path | None = None,
+) -> dict:
     market = contexts["market"]
     capital = contexts["capital"]
     vcp = contexts["vcp"]
@@ -498,11 +625,13 @@ def build_report(contexts: dict, source_files: dict, date_yy: str, date_iso: str
         (capital_inflow or []) + (capital_outflow or [])
         if has_dual_capital else capital_sectors
     )
+    sw_map = load_stock_sw_industries(date_iso, db_path=market_data_db)
+    recent_state_hits = load_recent_market_state_hits(date_iso, limit=3, db_path=market_regime_db)
     source_vcp_items = vcp.get("candidates") or []
-    vcp_items = build_vcp_items(source_vcp_items)
+    vcp_items = build_vcp_items(source_vcp_items, sw_map=sw_map)
     vcp_by_code = {row.get("code"): row for row in vcp_items}
     signal_items = signals.get("signals") or []
-    normalized_signal_items = build_signal_items(signal_items, vcp_by_code, date_iso)
+    normalized_signal_items = build_signal_items(signal_items, vcp_by_code, date_iso, sw_map=sw_map)
     vcp_summary = build_vcp_summary(vcp.get("summary") or {}, vcp_items)
     llm_validation = market_llm_validation(market)
 
@@ -537,6 +666,8 @@ def build_report(contexts: dict, source_files: dict, date_yy: str, date_iso: str
             "meta": clean_market_meta(market.get("meta") or {}),
             "state": market.get("market_state") or {},
             "state_explainer": market.get("market_state_explainer") or {},
+            "recent_state_hits": recent_state_hits,
+            "liquidity": market.get("market_liquidity") or {},
             "indexes": market.get("indexes") or {},
             "breadth": market.get("breadth") or {},
             "llm_validation": llm_validation,

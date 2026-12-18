@@ -457,6 +457,28 @@ class CapitalObserverTests(unittest.TestCase):
         self.assertEqual(inflow_row["sector_regime"]["rank_20"], 8)
         self.assertIsNone(outflow_row["sector_regime"])
 
+    def test_main_order_reports_valid_count_and_missing_dates(self):
+        rows = [
+            {"trade_date": "2026-12-18", "main_net_inflow_ratio": -0.042},
+        ]
+        res = classify_main_order(
+            rows,
+            required_dates=["2026-12-16", "2026-12-17", "2026-12-18"],
+        )
+        self.assertFalse(res["recent_3d_complete"])
+        self.assertEqual(res["recent_3d_valid_count"], 1)
+        self.assertEqual(res["valid_sample_count"], 1)
+        self.assertEqual(res["missing_recent_3d_dates"], ["2026-12-16", "2026-12-17"])
+
+    def test_inflow_exposes_same_dir_days_5d_and_consecutive_days_separately(self):
+        result = calculate_turnover_candidates("2026-06-30", self.db_path, self.config)
+        for item in result["inflow_candidates"] + result["outflow_candidates"]:
+            self.assertIn("same_dir_days_5d", item)
+            self.assertIn("consecutive_days", item)
+            self.assertEqual(item["persistence_days"], item["same_dir_days_5d"])
+            self.assertLessEqual(item["consecutive_days"], item["same_dir_days_5d"])
+            self.assertGreaterEqual(item["consecutive_days"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

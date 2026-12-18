@@ -519,9 +519,170 @@ class DailyAiReportTests(unittest.TestCase):
         (_, market_md), (_, stocks_md) = daily_ai_report.render_ai_daily_markdown_pair(report)
         self.assertIn("资金迁移候选 1 个（v1 口径）", market_md)
         self.assertIn("| 通信工程 | ACCELERATING | 3天 | 93.5 | 0.07% | 85% | +39.1%/+39.8% | INFLOW_PERSISTENT | 代表股 |", market_md)
-        self.assertIn("当日触发 1 / 计划命中 0 / 次日计划 1", stocks_md)
-        self.assertIn("| 当日触发·回踩 | 462.90 | 支撑451.59 | 505.50/317.12 | 76.0 | 质量观察 · 板块观察中/蓄势增强(D) |", stocks_md)
-        self.assertIn("| 次日计划·突破 | 462.90 | 触发510.56 | 505.50/490.34 | 76.0 | 市场观察 · 板块观察中/蓄势增强(D) |", stocks_md)
+        self.assertIn("当日触发 1/2 (50.0%) / 计划命中 0 / 次日计划 1/2 (50.0%)", stocks_md)
+        self.assertIn("| 当日触发·回踩 | - | 462.90 | 支撑451.59 | 505.50/317.12 | 76.0 | - |", stocks_md)
+        self.assertIn("| 次日计划·突破 | - | 462.90 | 触发510.56 | 505.50/490.34 | 76.0 | - |", stocks_md)
+
+    def test_d1_markdown_exposes_data_quality_capital_gaps_and_stock_ratios(self):
+        payloads = contexts()
+        payloads["market"]["market_state"]["confirmed_state"] = "DEFENSIVE"
+        payloads["market"]["market_state"]["candidate_state"] = "DEFENSIVE"
+        payloads["market"]["market_state_explainer"] = {
+            "current": {"matched": ["广度分不高于 45，满足弱势广度条件"]}
+        }
+        payloads["market"]["market_liquidity"] = {
+            "turnover_ratio_5_20": 0.854,
+            "level_label": "缩量",
+            "overlay_label": "缩量弱势",
+            "up_amount_share": 33.53,
+            "top10_amount_share": 57.01,
+            "affects_market_state": False,
+        }
+        payloads["capital"]["meta"].update({"status": "partial", "requests_used": 20, "request_budget": 20, "errors": []})
+        inflow_items = [
+            {
+                "sw_code": "X1",
+                "sw_name": "电力",
+                "flow_state": "EARLY_INFLOW",
+                "same_dir_days_5d": 3,
+                "consecutive_days": 2,
+                "persistence_days": 3,
+                "flow_score": 78.2,
+                "market_share": 0.032,
+                "share_history_percentile": 92.0,
+                "crowded_warning": False,
+                "rel_cmf_1d": 0.055,
+                "mapping": {"quality": "high"},
+                "main_order": {
+                    "state": "OUTFLOW_WEAKENING",
+                    "data_date": "2026-08-17",
+                    "recent_3d_complete": True,
+                    "recent_3d_valid_count": 3,
+                    "missing_recent_3d_dates": [],
+                    "latest_ratio": 0.0404,
+                    "mean_3d_ratio": -0.0106,
+                },
+                "top_stocks": [{"name": "长江电力"}],
+            },
+            {
+                "sw_code": "X2",
+                "sw_name": "基础建设",
+                "flow_state": "EARLY_INFLOW",
+                "same_dir_days_5d": 3,
+                "consecutive_days": 1,
+                "persistence_days": 3,
+                "flow_score": 72.0,
+                "market_share": 0.015,
+                "share_history_percentile": 80.0,
+                "crowded_warning": False,
+                "rel_cmf_1d": 0.031,
+                "mapping": {"quality": "high"},
+                "main_order": {
+                    "state": "OUTFLOW_PERSISTENT",
+                    "data_date": "2026-08-17",
+                    "recent_3d_complete": False,
+                    "missing_recent_3d_dates": ["2026-08-13", "2026-08-14"],
+                    "latest_ratio": -0.042,
+                    "mean_3d_ratio": -0.042,
+                },
+                "top_stocks": [{"name": "中国建筑"}],
+            },
+            {
+                "sw_code": "X3",
+                "sw_name": "云服务",
+                "flow_state": "STEADY_INFLOW",
+                "same_dir_days_5d": 3,
+                "consecutive_days": 1,
+                "persistence_days": 3,
+                "flow_score": 68.0,
+                "market_share": 0.011,
+                "share_history_percentile": 70.0,
+                "crowded_warning": False,
+                "rel_cmf_1d": 0.02,
+                "mapping": {"quality": "unavailable"},
+                "main_order": {"state": "INSUFFICIENT", "latest_ratio": 0.09, "mean_3d_ratio": 0.05},
+                "top_stocks": [{"name": "润泽科技"}],
+            },
+        ]
+        payloads["capital"]["inflow_sectors"] = inflow_items
+        payloads["capital"]["outflow_sectors"] = []
+        payloads["capital"]["sectors"] = inflow_items
+        payloads["vcp"]["summary"]["active_total"] = 1
+        payloads["vcp"]["summary"]["post_breakout_total"] = 0
+        payloads["vcp"]["summary"]["new_entries"] = 1
+        payloads["vcp"]["summary"]["quant_stats"] = {
+            "pull_fail": 1,
+            "adjustment_warnings": [
+                {"code": "688069", "name": "德林海", "ex_date": "2026-06-16", "reason": "复权冲突已拦截"}
+            ],
+        }
+        payloads["signals"] = {
+            "meta": {"run_date": "2026-08-17", "capital_errors": []},
+            "market_notice": {"label": "防御期", "advice": "谨慎观察"},
+            "summary": {"accumulation": 1, "breakout": 1, "retest": 0, "pending_data": 0, "total": 2},
+            "signals": [
+                {
+                    "code": "000001",
+                    "name": "平安银行",
+                    "schema_version": "signal_window_v1",
+                    "signal_type": "ACCUMULATION",
+                    "signal_label": "蓄力窗口",
+                    "structure_anchor": "2026-07-01",
+                    "breakout_date": None,
+                    "close": 11.8,
+                    "structure_score": 72.5,
+                    "structure_pivot": 12.2,
+                    "structure_invalid_price": 11.1,
+                    "window_low": 11.4,
+                    "window_high": 12.1,
+                    "sw_l1_name": "银行",
+                    "sector_name": "全国性银行",
+                    "sector_eligible": True,
+                    "sector_phase": "转强",
+                    "sector_health": "转强延续",
+                    "sector_health_level": 1,
+                },
+                {
+                    "code": "000002",
+                    "name": "万科A",
+                    "schema_version": "signal_window_v1",
+                    "signal_type": "BREAKOUT",
+                    "signal_label": "突破中",
+                    "structure_anchor": "2026-07-05",
+                    "breakout_date": "2026-08-17",
+                    "close": 8.5,
+                    "structure_score": 78.0,
+                    "structure_pivot": 8.2,
+                    "structure_invalid_price": 7.6,
+                    "window_low": 8.2,
+                    "window_high": 8.7,
+                    "sw_l1_name": "房地产",
+                    "sector_name": "房地产开发",
+                    "sector_eligible": False,
+                    "sector_phase": "退潮",
+                    "sector_health": "退潮延续",
+                    "sector_health_level": -1,
+                },
+            ],
+        }
+        report = daily_ai_report.build_report(
+            payloads, {key: f"{key}.js" for key in daily_ai_report.MODULES}, "260817", "2026-08-17"
+        )
+        (_, market_md), (_, stocks_md) = daily_ai_report.render_ai_daily_markdown_pair(report)
+        self.assertIn("数据质量（三项分列，互不背书）", market_md)
+        self.assertIn("688069 德林海", market_md)
+        self.assertIn("触发分项：广度分不高于 45", market_md)
+        self.assertIn("量能是否参与状态判定：否", market_md)
+        self.assertIn("| 电力 | EARLY_INFLOW | 3/5 | 2天 |", market_md)
+        self.assertIn("| +4.04% | -1.06% | OUTFLOW_WEAKENING/当日转正/均值仍负 |", market_md)
+        self.assertIn("1/3(缺08-13,08-14)", market_md)
+        self.assertIn("| 云服务 | STEADY_INFLOW | 3/5 | 1天 |", market_md)
+        self.assertIn("| unavailable | - | 映射不可用 | 映射不可用 | 映射不可用 | 映射不可用(不引用大单) |", market_md)
+        self.assertIn("突破中 1/2 (50.0%)（其中突破日为当日 1/1）", stocks_md)
+        self.assertIn("板块通过率（2026-08-17）：1/2 (50.0%)", stocks_md)
+        self.assertIn("展示池 1 = 活跃结构 1 + 突破后跟踪 0", stocks_md)
+        self.assertIn("新进事件 ≠ 展示池成员净增减", stocks_md)
+        self.assertIn("| 000002 | 万科A | 房地产 | 房地产开发 | 2026-07-05 | 突破中 | 2026-08-17 |", stocks_md)
 
     def test_missing_required_context_fails_without_output(self):
         with tempfile.TemporaryDirectory() as tmp:

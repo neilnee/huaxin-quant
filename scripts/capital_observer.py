@@ -302,6 +302,18 @@ def calculate_turnover_candidates(
         rel_cmf_1d = daily_rel_cmfs[-1] if daily_rel_cmfs else None
         rel_pos_days_5d = sum(val is not None and val > 0 for val in daily_rel_cmfs)
         rel_neg_days_5d = sum(val is not None and val < 0 for val in daily_rel_cmfs)
+        rel_pos_consecutive_days = 0
+        for val in reversed(daily_rel_cmfs):
+            if val is not None and val > 0:
+                rel_pos_consecutive_days += 1
+            else:
+                break
+        rel_neg_consecutive_days = 0
+        for val in reversed(daily_rel_cmfs):
+            if val is not None and val < 0:
+                rel_neg_consecutive_days += 1
+            else:
+                break
 
         frame = latest_by_sector.get(sw_code, pd.DataFrame())
         effective = int(frame["code"].nunique()) if not frame.empty else 0
@@ -443,6 +455,8 @@ def calculate_turnover_candidates(
             "rel_cmf_5d": rel_cmf_5d,
             "rel_pos_days_5d": rel_pos_days_5d,
             "rel_neg_days_5d": rel_neg_days_5d,
+            "rel_pos_consecutive_days": rel_pos_consecutive_days,
+            "rel_neg_consecutive_days": rel_neg_consecutive_days,
             "breadth_1d": breadth_1d,
             "breadth_5d": breadth_5d,
             "breadth": breadth_5d,
@@ -493,7 +507,9 @@ def calculate_turnover_candidates(
             item["flow_direction"] = "INFLOW"
             item["flow_state"] = item["inflow_state"]
             item["turnover_state"] = item["inflow_state"]
-            item["persistence_days"] = int(item["rel_pos_days_5d"])
+            item["same_dir_days_5d"] = int(item["rel_pos_days_5d"])
+            item["consecutive_days"] = int(item["rel_pos_consecutive_days"])
+            item["persistence_days"] = item["same_dir_days_5d"]
         else:
             score = sum(float(out_weights[k]) * outflow_ranks[k].get(code, 0.0) for k in out_weights)
             if item["outflow_state"] == "DISTRIBUTION":
@@ -502,7 +518,9 @@ def calculate_turnover_candidates(
             item["flow_direction"] = "OUTFLOW"
             item["flow_state"] = item["outflow_state"]
             item["turnover_state"] = item["outflow_state"]
-            item["persistence_days"] = int(item["rel_neg_days_5d"])
+            item["same_dir_days_5d"] = int(item["rel_neg_days_5d"])
+            item["consecutive_days"] = int(item["rel_neg_consecutive_days"])
+            item["persistence_days"] = item["same_dir_days_5d"]
 
         item["flow_score"] = _round(score, 2)
         item["base_flow_score"] = item["flow_score"]
@@ -698,9 +716,11 @@ def classify_main_order(
     valid_dates = {row.get("trade_date") for row in valid if row.get("trade_date")}
     if req is not None:
         missing_recent_3d = [d for d in req if d not in valid_dates]
+        recent_3d_valid_count = len(req) - len(missing_recent_3d)
         recent_3d_complete = len(req) == 3 and not missing_recent_3d
     else:
         missing_recent_3d = []
+        recent_3d_valid_count = min(len(valid), 3)
         recent_3d_complete = len(valid) >= 3
     if not valid:
         return {
@@ -710,6 +730,8 @@ def classify_main_order(
             "positive_days_5d": 0,
             "data_date": None,
             "recent_3d_complete": False,
+            "recent_3d_valid_count": recent_3d_valid_count,
+            "valid_sample_count": 0,
             "missing_recent_3d_dates": missing_recent_3d,
         }
     ratios = [float(row["main_net_inflow_ratio"]) for row in valid]
@@ -737,6 +759,8 @@ def classify_main_order(
         "momentum_delta": _round(delta),
         "data_date": valid[-1]["trade_date"],
         "recent_3d_complete": recent_3d_complete,
+        "recent_3d_valid_count": recent_3d_valid_count,
+        "valid_sample_count": len(valid),
         "missing_recent_3d_dates": missing_recent_3d,
     }
 

@@ -12,6 +12,7 @@ and multi-day continuity reading:
 """
 
 from collections import Counter
+import math
 
 INDEX_LABELS = {
     "shanghai_composite": "上证指数",
@@ -31,6 +32,27 @@ CATEGORY_LABELS = {
 
 FOCUS_BLOOM_STATUSES = ("TRIGGERED", "MATURE", "COOLDOWN", "RISK_BLOCKED")
 
+LEGACY_ROLE_LABELS = {
+    "TODAY_TRIGGER": "当日触发",
+    "TRIGGERED": "当日触发",
+    "NEXT_DAY_PLAN": "次日计划",
+    "PLAN": "次日计划",
+}
+
+LEGACY_SETUP_LABELS = {
+    "PULLBACK_BUY": "回踩",
+    "BREAKOUT_BUY": "突破",
+    "RETEST_BUY": "回踩确认",
+}
+
+LEGACY_POSITION_LABELS = {
+    "OBSERVE_MARKET": "市场观察",
+    "OBSERVE_SECTOR": "板块观察",
+    "OBSERVE_QUALITY": "质量观察",
+    "PLAN_CONDITIONAL": "条件计划",
+    "ACTIONABLE": "可执行",
+}
+
 
 def _fmt_num(value, digits: int = 2, suffix: str = "") -> str:
     if value is None or value == "":
@@ -40,6 +62,16 @@ def _fmt_num(value, digits: int = 2, suffix: str = "") -> str:
     except (TypeError, ValueError):
         return str(value)
     return f"{num:.{digits}f}{suffix}"
+
+
+def _sort_num(value, default: float = 0.0) -> float:
+    if value is None or value == "":
+        return default
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    return num if math.isfinite(num) else default
 
 
 def _fmt_signed(value, digits: int = 2, suffix: str = "%") -> str:
@@ -61,6 +93,18 @@ def _fmt_pct_ratio(value, digits: int = 2) -> str:
         return f"{float(value) * 100:.{digits}f}%"
     except (TypeError, ValueError):
         return str(value)
+
+
+def _fmt_signed_pct_ratio(value, digits: int = 1) -> str:
+    """Format a relative ratio lift as signed percentage (e.g. 0.383 -> +38.3%)."""
+    if value is None or value == "":
+        return "-"
+    try:
+        num = float(value) * 100
+    except (TypeError, ValueError):
+        return str(value)
+    sign = "+" if num > 0 else ""
+    return f"{sign}{num:.{digits}f}%"
 
 
 def _fmt_bool_ma(above_ma20, above_ma60) -> str:
@@ -226,43 +270,75 @@ def render_market_markdown(report: dict) -> str:
     sc_meta = sc.get("meta") or {}
     inflow = sc.get("inflow_sectors") or []
     outflow = sc.get("outflow_sectors") or []
-    lines.extend([
-        "",
-        "## 五、板块资金观测",
-        f"- 资金观测状态：{_clean_cell(sc_meta.get('status'))} | 流入候选 {len(inflow)} 个 | 流出警示 {len(outflow)} 个",
-    ])
-    for title, bucket in (("流入板块", inflow), ("流出板块", outflow)):
-        if not bucket:
-            continue
+    legacy_sectors = sc.get("sectors") or []
+    if not inflow and not outflow and legacy_sectors:
         lines.extend([
             "",
-            f"### {title}",
+            "## 五、板块资金观测",
+            f"- 资金观测状态：{_clean_cell(sc_meta.get('status'))} | 资金迁移候选 {len(legacy_sectors)} 个（v1 口径）",
             "",
-            "| 板块 | 状态 | 持续 | 资金分 | 成交占比 | 历史分位 | 1日相对CMF | 主力/背离 | 代表股 |",
-            "|---|---|---:|---:|---:|---:|---:|---|---|",
+            "### 资金迁移候选板块",
+            "",
+            "| 板块 | 状态 | 持续 | 迁移分 | 成交占比 | 历史分位 | 1日/3日抬升 | 主力/集中 | 代表股 |",
+            "|---|---|---:|---:|---:|---:|---|---|---|",
         ])
-        for s in bucket:
+        for s in legacy_sectors:
             if not isinstance(s, dict):
                 continue
             tops = s.get("top_stocks") or []
             top_s = "、".join(_clean_cell(t.get("name")) for t in tops[:3] if isinstance(t, dict)) or "-"
             flags = []
-            if s.get("main_divergence"):
-                flags.append("背离")
-            if s.get("main_outflow_confirmed"):
-                flags.append("主力流出确认")
-            if s.get("crowded_warning"):
-                flags.append("拥挤预警")
             main_order = s.get("main_order") or {}
             if isinstance(main_order, dict) and main_order.get("state"):
-                flags.insert(0, str(main_order["state"]))
+                flags.append(str(main_order["state"]))
+            if s.get("concentrated"):
+                flags.append("高度集中")
             flag_s = "/".join(flags) or "-"
+            lift_s = f"{_fmt_signed_pct_ratio(s.get('share_lift_1d'))}/{_fmt_signed_pct_ratio(s.get('share_lift_3d'))}"
             lines.append(
-                f"| {_clean_cell(s.get('sw_name'))} | {_clean_cell(s.get('flow_state'))} | "
-                f"{s.get('persistence_days', '-')}天 | {_fmt_num(s.get('flow_score'), 1)} | "
+                f"| {_clean_cell(s.get('sw_name'))} | {_clean_cell(s.get('turnover_state'))} | "
+                f"{s.get('persistence_days', '-')}天 | {_fmt_num(s.get('migration_score'), 1)} | "
                 f"{_fmt_pct_ratio(s.get('market_share'))} | {_fmt_num(s.get('share_history_percentile'), 0, '%')} | "
-                f"{_fmt_signed(s.get('rel_cmf_1d'), 3, '')} | {_clean_cell(flag_s)} | {top_s} |"
+                f"{lift_s} | {_clean_cell(flag_s)} | {top_s} |"
             )
+    else:
+        lines.extend([
+            "",
+            "## 五、板块资金观测",
+            f"- 资金观测状态：{_clean_cell(sc_meta.get('status'))} | 流入候选 {len(inflow)} 个 | 流出警示 {len(outflow)} 个",
+        ])
+        for title, bucket in (("流入板块", inflow), ("流出板块", outflow)):
+            if not bucket:
+                continue
+            lines.extend([
+                "",
+                f"### {title}",
+                "",
+                "| 板块 | 状态 | 持续 | 资金分 | 成交占比 | 历史分位 | 1日相对CMF | 主力/背离 | 代表股 |",
+                "|---|---|---:|---:|---:|---:|---:|---|---|",
+            ])
+            for s in bucket:
+                if not isinstance(s, dict):
+                    continue
+                tops = s.get("top_stocks") or []
+                top_s = "、".join(_clean_cell(t.get("name")) for t in tops[:3] if isinstance(t, dict)) or "-"
+                flags = []
+                if s.get("main_divergence"):
+                    flags.append("背离")
+                if s.get("main_outflow_confirmed"):
+                    flags.append("主力流出确认")
+                if s.get("crowded_warning"):
+                    flags.append("拥挤预警")
+                main_order = s.get("main_order") or {}
+                if isinstance(main_order, dict) and main_order.get("state"):
+                    flags.insert(0, str(main_order["state"]))
+                flag_s = "/".join(flags) or "-"
+                lines.append(
+                    f"| {_clean_cell(s.get('sw_name'))} | {_clean_cell(s.get('flow_state'))} | "
+                    f"{s.get('persistence_days', '-')}天 | {_fmt_num(s.get('flow_score'), 1)} | "
+                    f"{_fmt_pct_ratio(s.get('market_share'))} | {_fmt_num(s.get('share_history_percentile'), 0, '%')} | "
+                    f"{_fmt_signed(s.get('rel_cmf_1d'), 3, '')} | {_clean_cell(flag_s)} | {top_s} |"
+                )
 
     lines.append("")
     return "\n".join(lines)
@@ -274,14 +350,81 @@ def _format_signal_prices(item: dict) -> tuple[str, str]:
     window = sem.get("window") or {}
     w_low = window.get("window_low")
     w_high = window.get("window_high")
+    matched = sem.get("matched_plan")
+    plan = (sem.get("plans") or {}).get(matched) if matched else None
+    if not isinstance(plan, dict):
+        plan = {}
+
     if w_low is not None and w_high is not None:
         win_s = f"{_fmt_num(w_low)}–{_fmt_num(w_high)}"
+    elif matched == "breakout" and plan.get("trigger_price") is not None:
+        win_s = f"触发{_fmt_num(plan.get('trigger_price'))}"
+    elif matched == "pullback" and plan.get("support_price") is not None:
+        win_s = f"支撑{_fmt_num(plan.get('support_price'))}"
+    elif matched == "retest":
+        if plan.get("price_low") is not None and plan.get("price_high") is not None:
+            win_s = f"回踩{_fmt_num(plan.get('price_low'))}–{_fmt_num(plan.get('price_high'))}"
+        elif plan.get("confirm_price") is not None:
+            win_s = f"确认{_fmt_num(plan.get('confirm_price'))}"
+        else:
+            win_s = "-"
     else:
         win_s = "-"
-    pivot = structure.get("structure_pivot", item.get("structure_pivot"))
-    invalid = structure.get("structure_invalid_price", item.get("structure_invalid_price"))
+
+    pivot = next(
+        (
+            v
+            for v in (
+                structure.get("structure_pivot"),
+                structure.get("pivot_price"),
+                item.get("structure_pivot"),
+                item.get("pivot_price"),
+            )
+            if v is not None
+        ),
+        None,
+    )
+    invalid = structure.get("structure_invalid_price")
+    if invalid is None:
+        invalid = item.get("structure_invalid_price")
+    if invalid is None:
+        invalid = plan.get("invalid_price")
     struct_s = f"{_fmt_num(pivot)}/{_fmt_num(invalid)}"
     return win_s, struct_s
+
+
+def _format_signal_label(item: dict) -> str:
+    label = item.get("signal_label") or item.get("signal_type")
+    if label:
+        return _clean_cell(label)
+    role_raw = item.get("record_role") or item.get("signal_kind")
+    role_s = LEGACY_ROLE_LABELS.get(role_raw, role_raw)
+    setup_raw = item.get("setup_signal")
+    setup_s = LEGACY_SETUP_LABELS.get(setup_raw, setup_raw)
+    parts = [p for p in (role_s, setup_s) if p]
+    return _clean_cell("·".join(parts)) if parts else "-"
+
+
+def _format_environment_summary(item: dict) -> str:
+    if item.get("environment_summary"):
+        return _clean_cell(item["environment_summary"])
+    pos = item.get("market_position_range")
+    if isinstance(pos, list) and len(pos) == 2:
+        return f"{pos[0]:g}%-{pos[1]:g}%"
+    parts = []
+    pos_status = item.get("position_status")
+    if pos_status:
+        parts.append(LEGACY_POSITION_LABELS.get(pos_status, str(pos_status)))
+    sec_bits = []
+    if item.get("sector_state"):
+        sec_bits.append(str(item["sector_state"]))
+    if item.get("sector_health"):
+        sec_bits.append(str(item["sector_health"]))
+    sec_s = "/".join(sec_bits)
+    if sec_s:
+        tier = item.get("sector_policy_tier")
+        parts.append(f"板块{sec_s}({tier})" if tier else f"板块{sec_s}")
+    return _clean_cell(" · ".join(parts)) if parts else _clean_cell(pos)
 
 
 def _format_capital_hint(item: dict) -> str:
@@ -303,14 +446,31 @@ def render_stocks_markdown(report: dict) -> str:
     ts_summary = ts.get("summary") or {}
     notice = ts.get("market_notice") or {}
 
+    if any(k in ts_summary for k in ("accumulation", "breakout", "retest", "pending_data")):
+        count_line = (
+            f"- 信号计数：总计 {ts_summary.get('total', len(ts_items))} "
+            f"（蓄力 {ts_summary.get('accumulation', 0)} / 突破 {ts_summary.get('breakout', 0)} / "
+            f"回踩 {ts_summary.get('retest', 0)} / 数据待补 {ts_summary.get('pending_data', 0)}）"
+        )
+    elif any(k in ts_summary for k in ("triggered", "planned", "plan_hits")):
+        count_line = (
+            f"- 信号计数：总计 {ts_summary.get('total', len(ts_items))} "
+            f"（当日触发 {ts_summary.get('triggered', 0)} / 计划命中 {ts_summary.get('plan_hits', 0)} / "
+            f"次日计划 {ts_summary.get('planned', 0)}）"
+        )
+    else:
+        count_line = (
+            f"- 信号计数：总计 {ts_summary.get('total', len(ts_items))} "
+            f"（蓄力 {ts_summary.get('accumulation', 0)} / 突破 {ts_summary.get('breakout', 0)} / "
+            f"回踩 {ts_summary.get('retest', 0)} / 数据待补 {ts_summary.get('pending_data', 0)}）"
+        )
+
     lines: list[str] = [
         f"# Huaxin Quant 交易信号与股票池状态 ({date_iso})",
         "",
         "## 一、交易信号结论",
         f"- 市场提示：**{_clean_cell(notice.get('label'))}** — {_clean_cell(notice.get('advice'))}",
-        f"- 信号计数：总计 {ts_summary.get('total', len(ts_items))} "
-        f"（蓄力 {ts_summary.get('accumulation', 0)} / 突破 {ts_summary.get('breakout', 0)} / "
-        f"回踩 {ts_summary.get('retest', 0)} / 数据待补 {ts_summary.get('pending_data', 0)}）",
+        count_line,
     ]
 
     if ts_items:
@@ -323,15 +483,13 @@ def render_stocks_markdown(report: dict) -> str:
             if not isinstance(it, dict):
                 continue
             win_s, struct_s = _format_signal_prices(it)
-            pos = it.get("market_position_range")
-            pos_s = f"{pos[0]:g}%-{pos[1]:g}%" if isinstance(pos, list) and len(pos) == 2 else _clean_cell(pos)
-            env_s = _clean_cell(it.get("environment_summary") or pos_s)
+            env_s = _format_environment_summary(it)
             fin_s = _clean_cell(it.get("financial_status"))
             cap_s = _clean_cell(_format_capital_hint(it))
-            sig_label = it.get("signal_label") or it.get("signal_type")
+            sig_label = _format_signal_label(it)
             lines.append(
                 f"| {_clean_cell(it.get('code'))} | {_clean_cell(it.get('name'))} | {_clean_cell(it.get('sector_name'))} | "
-                f"{_clean_cell(sig_label)} | {_fmt_num(it.get('close'))} | {win_s} | {struct_s} | "
+                f"{sig_label} | {_fmt_num(it.get('close'))} | {win_s} | {struct_s} | "
                 f"{_fmt_num(it.get('structure_score'), 1)} | {env_s} | {fin_s} | {cap_s} |"
             )
 
@@ -370,7 +528,7 @@ def render_stocks_markdown(report: dict) -> str:
         ])
         for x in sorted(
             focus_items,
-            key=lambda r: (status_order.get(r.get("bloom_status"), 99), -(r.get("structure_score") or 0)),
+            key=lambda r: (status_order.get(r.get("bloom_status"), 99), -_sort_num(r.get("structure_score"))),
         ):
             hint_parts = [p for p in (x.get("model2_setup_signal"), x.get("model2_action_hint")) if p and p != "NONE"]
             hint_s = "/".join(hint_parts) or "-"
@@ -395,7 +553,7 @@ def render_stocks_markdown(report: dict) -> str:
         ]
         if not group:
             continue
-        group.sort(key=lambda r: -(r.get("structure_score") or 0))
+        group.sort(key=lambda r: -_sort_num(r.get("structure_score")))
         lines.extend([
             "",
             f"### {st_name} 状态（共 {len(group)} 只，格式：代码 名称｜行业｜阶段｜结构分｜收盘）",

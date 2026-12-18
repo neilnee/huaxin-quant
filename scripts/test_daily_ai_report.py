@@ -429,6 +429,100 @@ class DailyAiReportTests(unittest.TestCase):
         self.assertEqual(report["content_index"]["capital_stock_entries"], 2)
         self.assertEqual(len(report["sector_capital"]["outflow_sectors"]), 1)
 
+    def test_markdown_renderer_handles_string_structure_scores(self):
+        payloads = contexts()
+        payloads["vcp"]["candidates"] = [
+            {"code": "000001", "name": "焦点甲", "bloom_status": "MATURE", "structure_score": "72.5"},
+            {"code": "000002", "name": "焦点乙", "bloom_status": "MATURE", "structure_score": 80},
+            {"code": "000003", "name": "成型甲", "bloom_status": "FORMING", "structure_score": "50.54"},
+            {"code": "000004", "name": "成型乙", "bloom_status": "FORMING", "structure_score": 65},
+            {"code": "000005", "name": "成型丙", "bloom_status": "FORMING", "structure_score": None},
+        ]
+        report = daily_ai_report.build_report(
+            payloads, {key: f"{key}.js" for key in daily_ai_report.MODULES}, "260817", "2026-08-17"
+        )
+        (_, _), (stocks_name, stocks_md) = daily_ai_report.render_ai_daily_markdown_pair(report)
+        self.assertEqual(stocks_name, "2026-08-17_stocks.md")
+        self.assertLess(stocks_md.index("焦点乙"), stocks_md.index("焦点甲"))
+        self.assertLess(stocks_md.index("成型乙"), stocks_md.index("成型甲"))
+        self.assertLess(stocks_md.index("成型甲"), stocks_md.index("成型丙"))
+
+    def test_markdown_renderer_handles_legacy_signals_and_capital_v1(self):
+        payloads = contexts()
+        payloads["capital"] = {
+            "meta": {"trade_date": "2026-08-17", "strategy_version": "capital_observer_v1", "status": "complete", "errors": []},
+            "summary": {"candidate_count": 1},
+            "thresholds": {"entry_rules": {}},
+            "sectors": [{
+                "sw_code": "X1",
+                "sw_name": "通信工程",
+                "turnover_state": "ACCELERATING",
+                "persistence_days": 3,
+                "migration_score": 93.55,
+                "market_share": 0.0007,
+                "share_history_percentile": 85.0,
+                "share_lift_1d": 0.3911,
+                "share_lift_3d": 0.3976,
+                "concentrated": False,
+                "main_order": {"state": "INFLOW_PERSISTENT"},
+                "top_stocks": [{"code": "000001", "name": "代表股"}],
+            }],
+        }
+        payloads["signals"] = {
+            "meta": {"run_date": "2026-08-17", "capital_errors": []},
+            "market_notice": {"label": "弱势震荡", "advice": "观察为主"},
+            "summary": {"triggered": 1, "plan_hits": 0, "planned": 1, "total": 2},
+            "signals": [
+                {
+                    "code": "301377",
+                    "name": "鼎泰高科",
+                    "sector_name": "通用设备",
+                    "signal_kind": "TRIGGERED",
+                    "setup_signal": "PULLBACK_BUY",
+                    "close": 462.9,
+                    "structure_score": 76.0,
+                    "pivot_price": 505.5,
+                    "position_status": "OBSERVE_QUALITY",
+                    "sector_state": "观察中",
+                    "sector_health": "蓄势增强",
+                    "sector_policy_tier": "D",
+                    "setup_plan_inputs": {
+                        "breakout": {"trigger_price": 510.56, "invalid_price": 490.34},
+                        "pullback": {"support_price": 451.59, "invalid_price": 317.12},
+                        "retest": {},
+                    },
+                },
+                {
+                    "code": "301377",
+                    "name": "鼎泰高科",
+                    "sector_name": "通用设备",
+                    "signal_kind": "PLAN",
+                    "setup_signal": "BREAKOUT_BUY",
+                    "close": 462.9,
+                    "structure_score": 76.0,
+                    "pivot_price": 505.5,
+                    "position_status": "OBSERVE_MARKET",
+                    "sector_state": "观察中",
+                    "sector_health": "蓄势增强",
+                    "sector_policy_tier": "D",
+                    "setup_plan_inputs": {
+                        "breakout": {"trigger_price": 510.56, "invalid_price": 490.34},
+                        "pullback": {"support_price": 451.59, "invalid_price": 317.12},
+                        "retest": {},
+                    },
+                },
+            ],
+        }
+        report = daily_ai_report.build_report(
+            payloads, {key: f"{key}.js" for key in daily_ai_report.MODULES}, "260817", "2026-08-17"
+        )
+        (_, market_md), (_, stocks_md) = daily_ai_report.render_ai_daily_markdown_pair(report)
+        self.assertIn("资金迁移候选 1 个（v1 口径）", market_md)
+        self.assertIn("| 通信工程 | ACCELERATING | 3天 | 93.5 | 0.07% | 85% | +39.1%/+39.8% | INFLOW_PERSISTENT | 代表股 |", market_md)
+        self.assertIn("当日触发 1 / 计划命中 0 / 次日计划 1", stocks_md)
+        self.assertIn("| 当日触发·回踩 | 462.90 | 支撑451.59 | 505.50/317.12 | 76.0 | 质量观察 · 板块观察中/蓄势增强(D) |", stocks_md)
+        self.assertIn("| 次日计划·突破 | 462.90 | 触发510.56 | 505.50/490.34 | 76.0 | 市场观察 · 板块观察中/蓄势增强(D) |", stocks_md)
+
     def test_missing_required_context_fails_without_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

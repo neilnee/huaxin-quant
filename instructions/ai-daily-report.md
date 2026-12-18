@@ -119,7 +119,7 @@ dashboard/data/<YYYYMM>/signals_context_<YYMMDD>.js
 - **默认关闭**：同步属于外部协作能力，仅当本地运行实例 `.env` 显式设置 `ENABLE_GDRIVE_SYNC=true` 时，由 `scripts/daily.py` 在全流程核验后调用 `scripts/sync_gdrive.py`；也可随时独立执行。
 - **凭证隔离**：脚本复用本机 `gws` CLI 与用户个人 OAuth 凭证（存于仓库外 `~/.config/gws/`）。源码、配置模板与文档不得包含任何个人 OAuth 密钥、邮箱、GCP 项目编号或个人云盘目录 ID。
 - **前置权限检查**：每次同步前先检查 `gws` 可用性、本地 OAuth 凭证状态及轻量 Drive API 探活。若检测到未安装、未登录、授权过期（如 OAuth 测试模式 7 天失效）或权限不足，直接返回退出码 `2` 并给出续权提示，不执行盲传。
-- **目录与幂等规则**：按 `<GDRIVE_ROOT_FOLDER>/ai_daily/<YYYYMM>/`（默认根目录 `Huaxin_Quant`，可在 `.env` 通过 `GDRIVE_ROOT_FOLDER` 覆盖）与本地 `reports/ai_daily/<YYYYMM>/` 保持完全一致，直接同步本地 `YYYY-MM-DD_market.md` 与 `YYYY-MM-DD_stocks.md` 两份文件。按文件名与 MD5 查重，内容一致跳过、变更原地更新（保留原 `fileId`）、不存在则上传；启用 `--catch-up` 时自动补齐同月缺失文件。
+- **目录与幂等规则**：按 `<GDRIVE_ROOT_FOLDER>/ai_daily/<YYYYMM>/`（默认根目录 `Huaxin_Quant`，可在 `.env` 通过 `GDRIVE_ROOT_FOLDER` 覆盖）与本地 `reports/ai_daily/<YYYYMM>/` 保持完全一致，默认同步本地 `YYYY-MM-DD_market.md` 与 `YYYY-MM-DD_stocks.md` 两份文件。按文件名与 MD5 查重，内容一致跳过、变更原地更新（保留原 `fileId`）、不存在则上传；启用 `--catch-up` 时自动补齐同月缺失日报；显式传入 `--include-weekly` 时一并同步同月已生成的 `YYYY-WXX_weekly.md` 周度统计包（`daily.py` 默认不传该开关）。
 - **非阻断降级**：在 `daily.py` 中，任何 `gdrive_sync` 异常均标记为 `degraded`，不得导致主流程失败或影响本地报告产物。
 
 ## 七、周度按需固定样本汇总包（`scripts/weekly_review.py`）

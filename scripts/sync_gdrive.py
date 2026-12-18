@@ -49,6 +49,7 @@ DRIVE_SCOPES = {
     "https://www.googleapis.com/auth/drive.file",
 }
 MD_REPORT_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}_(?:market|stocks)\.md$")
+WEEKLY_REPORT_PATTERN = re.compile(r"^\d{4}-W\d{2}_weekly\.md$")
 
 
 class GwsError(RuntimeError):
@@ -240,6 +241,7 @@ def collect_local_reports(
     *,
     root: Path | None = None,
     catch_up: bool = False,
+    include_weekly: bool = False,
 ) -> list[Path]:
     """Return local Markdown report files for the target date (or full month with catch_up)."""
     base_root = Path(root) if root is not None else Path(PROJECT_ROOT)
@@ -255,13 +257,20 @@ def collect_local_reports(
         raise FileNotFoundError(f"本地 AI 日报缺失: {', '.join(missing)}")
 
     if not catch_up:
-        return required
-
-    month_prefix = f"{date_iso[:7]}-"
-    return sorted(
-        p for p in month_dir.glob("*.md")
-        if p.name.startswith(month_prefix) and MD_REPORT_PATTERN.match(p.name)
-    )
+        files = list(required)
+    else:
+        month_prefix = f"{date_iso[:7]}-"
+        files = sorted(
+            p for p in month_dir.glob("*.md")
+            if p.name.startswith(month_prefix) and MD_REPORT_PATTERN.match(p.name)
+        )
+    if include_weekly:
+        weekly_files = sorted(
+            p for p in month_dir.glob("*_weekly.md")
+            if WEEKLY_REPORT_PATTERN.match(p.name)
+        )
+        files.extend(weekly_files)
+    return files
 
 
 def _remote_matches(remote: dict, payload: bytes) -> bool:
@@ -277,11 +286,17 @@ def sync_ai_daily(
     *,
     root_folder: str = DEFAULT_ROOT_FOLDER,
     catch_up: bool = False,
+    include_weekly: bool = False,
     dry_run: bool = False,
     project_root: Path | None = None,
 ) -> dict:
     month_str = f"20{date_yy[:4]}"
-    selected = collect_local_reports(date_yy, root=project_root, catch_up=catch_up)
+    selected = collect_local_reports(
+        date_yy,
+        root=project_root,
+        catch_up=catch_up,
+        include_weekly=include_weekly,
+    )
     summary = {
         "date": date_yy,
         "remote_path": f"{root_folder}/{AI_DAILY_SUBFOLDER}/{month_str}",
@@ -354,6 +369,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Sync local AI daily Markdown briefs to Google Drive via gws CLI")
     parser.add_argument("--date", help="目标日期 YYMMDD 或 YYYY-MM-DD（默认当日流水线日期）")
     parser.add_argument("--catch-up", action="store_true", help="同时补齐当月缺失的双 Markdown 日报")
+    parser.add_argument("--include-weekly", action="store_true", help="同时同步当月已生成的周度统计包 (YYYY-WXX_weekly.md)")
     parser.add_argument("--dry-run", action="store_true", help="仅检查权限与差异，不创建目录或上传")
     parser.add_argument("--check-auth", action="store_true", help="仅检查本机 gws 授权与连通性")
     parser.add_argument(
@@ -383,6 +399,7 @@ def main() -> int:
             date_yy,
             root_folder=args.root_folder,
             catch_up=args.catch_up,
+            include_weekly=args.include_weekly,
             dry_run=args.dry_run,
         )
     except (ValueError, FileNotFoundError) as exc:

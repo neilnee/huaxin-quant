@@ -316,6 +316,24 @@ class SyncGdriveTransferTests(unittest.TestCase):
             run_mock.assert_not_called()
             self.assertEqual(summary["uploaded"], ["2026-12-18_market.md", "2026-12-18_stocks.md"])
 
+    def test_collect_local_reports_include_weekly_is_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            month = root / "reports" / "ai_daily" / "202612"
+            month.mkdir(parents=True)
+            (month / "2026-12-18_market.md").write_text("# m18\n", encoding="utf-8")
+            (month / "2026-12-18_stocks.md").write_text("# s18\n", encoding="utf-8")
+            (month / "2026-W51_weekly.md").write_text("# w51\n", encoding="utf-8")
+            (month / "notes.md").write_text("# ignore\n", encoding="utf-8")
+
+            default_files = [p.name for p in sync_gdrive.collect_local_reports("261218", root=root, catch_up=True)]
+            self.assertEqual(default_files, ["2026-12-18_market.md", "2026-12-18_stocks.md"])
+
+            with_weekly = [
+                p.name for p in sync_gdrive.collect_local_reports("261218", root=root, catch_up=True, include_weekly=True)
+            ]
+            self.assertEqual(with_weekly, ["2026-12-18_market.md", "2026-12-18_stocks.md", "2026-W51_weekly.md"])
+
 
 if __name__ == "__main__":
     unittest.main()

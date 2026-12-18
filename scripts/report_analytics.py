@@ -152,15 +152,18 @@ def _load_strategy_doc(
     module: str,
     trade_date: str,
 ) -> tuple[str | None, dict | None]:
-    row = conn.execute(
-        """
-        SELECT d.strategy_version, d.payload_json
-        FROM current_documents c
-        JOIN strategy_documents d ON c.document_id = d.document_id
-        WHERE c.module = ? AND c.trade_date = ?
-        """,
-        (module, trade_date),
-    ).fetchone()
+    try:
+        row = conn.execute(
+            """
+            SELECT d.strategy_version, d.payload_json
+            FROM current_documents c
+            JOIN strategy_documents d ON c.document_id = d.document_id
+            WHERE c.module = ? AND c.trade_date = ?
+            """,
+            (module, trade_date),
+        ).fetchone()
+    except sqlite3.Error:
+        return None, None
     if not row or not row[1]:
         return None, None
     try:
@@ -876,3 +879,442 @@ def compute_industry_structure_density(
         "industries": rows,
         "note": "密度 = VCP展示池数 / 同日申万一级有效成员数，受上游筛选池与行业结构影响，不代表全市场无条件比例。",
     }
+
+
+# ---------------------------------------------------------------------------
+# D4 (weekly): Industry conversion efficiency & ex-top3 breadth
+# ---------------------------------------------------------------------------
+
+def compute_industry_weekly_conversion(
+    start_date: str,
+    end_date: str,
+    strategy_db: Path | None = None,
+    market_data_db: Path | None = None,
+    market_regime_db: Path | None = None,
+) -> dict[str, dict[str, Any]]:
+    """
+    Compute per Shenwan L1 industry weekly conversion metrics between start_date
+    and end_date:
+      - accum_start_count & accum_to_breakout_count
+      - post_breakout_start_count & post_breakout_survived_count
+      - ex_top3_up_ratio_pct on end_date (excluding top 3 single-day gainers)
+    """
+    if not strategy_db or not strategy_db.exists() or not market_data_db or not market_data_db.exists():
+        return {}
+    sw_map = load_sw_industry_map(end_date, market_data_db=market_data_db)
+    trade_dates = get_trading_dates_up_to(
+        end_date, market_data_db=market_data_db, market_regime_db=market_regime_db, limit=30
+    )
+    in_week = [d for d in trade_dates if start_date <= d <= end_date]
+    prev_day = trade_dates[trade_dates.index(end_date) - 1] if (end_date in trade_dates and trade_dates.index(end_date) > 0) else None
+
+    try:
+        sconn = sqlite3.connect(str(strategy_db))
+        mconn = sqlite3.connect(str(market_data_db))
+    except sqlite3.Error:
+        return {}
+    try:
+        _, sig_start = _load_strategy_doc(sconn, "signal_plan", start_date)
+        _, bloom_start = _load_strategy_doc(sconn, "bloom", start_date)
+        _, bloom_end = _load_strategy_doc(sconn, "bloom", end_date)
+
+        accum_start_codes: dict[str, set[str]] = defaultdict(set)
+        if sig_start:
+            for s in sig_start.get("signals") or []:
+                if isinstance(s, dict) and str(s.get("signal_type") or "").upper() == "ACCUMULATION" and s.get("code"):
+                    code = str(s["code"])
+                    l1 = (sw_map.get(code) or {}).get("sw_l1_name") or "未分类"
+                    accum_start_codes[str(l1)].add(code)
+
+        # Collect all codes that broke out during (start_date, end_date]
+        week_breakout_codes: set[str] = set()
+        for d in in_week:
+            if d <= start_date:
+                continue
+            _, d_sig = _load_strategy_doc(sconn, "signal_plan", d)
+            if not d_sig:
+                continue
+            for s in d_sig.get("signals") or []:
+                if (
+                    isinstance(s, dict)
+                    and str(s.get("signal_type") or "").upper() == "BREAKOUT"
+                    and str(s.get("breakout_date") or "") == d
+                    and s.get("code")
+                ):
+                    week_breakout_codes.add(str(s["code"]))
+
+        # Post-breakout survival from bloom start_date -> end_date
+        pb_start_by_l1: dict[str, set[str]] = defaultdict(set)
+        pb_end_codes: set[str] = set()
+        if bloom_start:
+            for item in (bloom_start.get("sections") or {}).get("post_breakout") or []:
+                if isinstance(item, dict) and item.get("code"):
+                    code = str(item["code"])
+                    l1 = (sw_map.get(code) or {}).get("sw_l1_name") or "未分类"
+                    pb_start_by_l1[str(l1)].add(code)
+        if bloom_end:
+            for item in (bloom_end.get("sections") or {}).get("post_breakout") or []:
+                if isinstance(item, dict) and item.get("code"):
+                    pb_end_codes.add(str(item["code"]))
+
+        # Ex-top3 breadth on end_date (1d return vs prev_day)
+        ex_top3_breadth: dict[str, float | None] = {}
+        if prev_day:
+            ret_by_l1: dict[str, list[float]] = defaultdict(list)
+            for code, c0, c1 in mconn.execute(
+                """
+                SELECT a.code, a.close, b.close
+                FROM daily_bars a
+                JOIN daily_bars b ON a.code = b.code
+                WHERE a.trade_date = ? AND b.trade_date = ?
+                  AND a.code NOT LIKE 'IDX:%' AND a.close > 0 AND b.close > 0
+                """,
+                (prev_day, end_date),
+            ).fetchall():
+                l1 = (sw_map.get(str(code)) or {}).get("sw_l1_name")
+                if l1:
+                    ret_by_l1[str(l1)].append((float(c1) / float(c0) - 1.0) * 100.0)
+            for l1, rets in ret_by_l1.items():
+                rets.sort(reverse=True)
+                trimmed = rets[3:] if len(rets) > 3 else rets
+                ex_top3_breadth[l1] = round(sum(1 for r in trimmed if r > 0) / len(trimmed) * 100.0, 1) if trimmed else None
+
+        all_l1 = set(accum_start_codes) | set(pb_start_by_l1) | set(ex_top3_breadth)
+        out: dict[str, dict[str, Any]] = {}
+        for l1 in all_l1:
+            acc_set = accum_start_codes.get(l1, set())
+            acc_conv = len(acc_set & week_breakout_codes)
+            pb_set = pb_start_by_l1.get(l1, set())
+            pb_surv = len(pb_set & pb_end_codes)
+            out[l1] = {
+                "accum_start_count": len(acc_set),
+                "accum_to_breakout_count": acc_conv,
+                "post_breakout_start_count": len(pb_set),
+                "post_breakout_survived_count": pb_surv,
+                "ex_top3_up_ratio_pct": ex_top3_breadth.get(l1),
+            }
+        return out
+    finally:
+        sconn.close()
+        mconn.close()
+
+
+# ---------------------------------------------------------------------------
+# D6: Event mainline retention & concept overlap analysis
+# ---------------------------------------------------------------------------
+
+def _load_block_member_codes(
+    mconn: sqlite3.Connection,
+    snapshot_date: str,
+    block_kind: str,
+    block_name: str,
+) -> set[str]:
+    snap_row = mconn.execute(
+        """
+        SELECT MAX(snapshot_date)
+        FROM block_members
+        WHERE block_kind = ? AND block_name = ? AND snapshot_date <= ?
+        """,
+        (block_kind, block_name, snapshot_date),
+    ).fetchone()
+    if not snap_row or not snap_row[0]:
+        return set()
+    rows = mconn.execute(
+        """
+        SELECT code
+        FROM block_members
+        WHERE snapshot_date = ? AND block_kind = ? AND block_name = ?
+        """,
+        (str(snap_row[0]), block_kind, block_name),
+    ).fetchall()
+    return {str(r[0]) for r in rows if r[0]}
+
+
+def compute_event_mainline_retention(
+    end_date: str,
+    market_data_db: Path | None = None,
+    market_regime_db: Path | None = None,
+    market_context_dir: Path | None = None,
+    lookback_days: int = 10,
+    horizons: tuple[int, ...] = (1, 3, 5),
+) -> dict[str, Any]:
+    """
+    Track fixed event-day daily_mainline cohorts across T+1/T+3/T+5:
+    equal-weight member median return vs all-A, up ratio, core stock median
+    return, and ex-core member performance.
+    """
+    if not market_data_db or not market_data_db.exists() or not market_context_dir or not market_context_dir.exists():
+        return {}
+    trade_dates = get_trading_dates_up_to(
+        end_date, market_data_db=market_data_db, market_regime_db=market_regime_db, limit=max(lookback_days + 10, 30)
+    )
+    if not trade_dates or trade_dates[-1] != end_date:
+        return {}
+    date_to_idx = {d: i for i, d in enumerate(trade_dates)}
+    end_idx = date_to_idx[end_date]
+    window_dates = trade_dates[max(0, len(trade_dates) - lookback_days):]
+
+    try:
+        mconn = sqlite3.connect(str(market_data_db))
+    except sqlite3.Error:
+        return {}
+
+    try:
+        mkt_cache: dict[tuple[str, str], float | None] = {}
+        records: list[dict[str, Any]] = []
+        for d in window_dates:
+            yy = d[2:4] + d[5:7] + d[8:10]
+            ctx_path = market_context_dir / f"market_context_{yy}.json"
+            if not ctx_path.exists():
+                continue
+            try:
+                mc = json.loads(ctx_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            dm = mc.get("daily_mainline") or {}
+            status = str(dm.get("status") or "unclear")
+            name = str(dm.get("name") or "当日无清晰主线")
+            blocks = [b for b in (dm.get("strong_blocks") or []) if isinstance(b, dict)]
+            core_stocks = [
+                str(s["code"]) for s in (dm.get("strong_stocks") or [])
+                if isinstance(s, dict) and s.get("code")
+            ]
+            member_codes: set[str] = set()
+            block_labels: list[str] = []
+            for b in blocks:
+                bt = str(b.get("block_type") or "")
+                bn = str(b.get("block_name") or "")
+                if bt and bn:
+                    block_labels.append(bn)
+                    member_codes |= _load_block_member_codes(mconn, d, bt, bn)
+            if not member_codes:
+                member_codes = set(core_stocks)
+            ex_core_codes = member_codes - set(core_stocks)
+            e_idx = date_to_idx[d]
+
+            h_stats: dict[str, dict[str, Any]] = {}
+            for h in horizons:
+                h_key = f"T+{h}"
+                if e_idx + h > end_idx or not member_codes:
+                    h_stats[h_key] = {"status": "pending"}
+                    continue
+                target_d = trade_dates[e_idx + h]
+                placeholders = ",".join("?" for _ in member_codes)
+                code_rets: dict[str, float] = {}
+                for code, c0, c1 in mconn.execute(
+                    f"""
+                    SELECT a.code, a.close, b.close
+                    FROM daily_bars a
+                    JOIN daily_bars b ON a.code = b.code
+                    WHERE a.trade_date = ? AND b.trade_date = ?
+                      AND a.code IN ({placeholders})
+                      AND a.close > 0 AND b.close > 0
+                    """,
+                    (d, target_d, *member_codes),
+                ).fetchall():
+                    code_rets[str(code)] = (float(c1) / float(c0) - 1.0) * 100.0
+                all_rets = list(code_rets.values())
+                if not all_rets:
+                    h_stats[h_key] = {"status": "missing"}
+                    continue
+                mkt_ret = _load_all_a_median_return_between(mconn, d, target_d, mkt_cache)
+                med_ret = round(float(median(all_rets)), 2)
+                excess = round(med_ret - mkt_ret, 2) if mkt_ret is not None else None
+                up_pct = round(sum(1 for r in all_rets if r > 0) / len(all_rets) * 100.0, 1)
+                core_rets = [code_rets[c] for c in core_stocks if c in code_rets]
+                core_med = round(float(median(core_rets)), 2) if core_rets else None
+                core_pos = f"{sum(1 for r in core_rets if r > 0)}/{len(core_rets)}" if core_rets else "-"
+                ex_rets = [code_rets[c] for c in ex_core_codes if c in code_rets]
+                ex_med = round(float(median(ex_rets)), 2) if ex_rets else None
+                ex_up = round(sum(1 for r in ex_rets if r > 0) / len(ex_rets) * 100.0, 1) if ex_rets else None
+                h_stats[h_key] = {
+                    "status": "matured",
+                    "target_date": target_d,
+                    "sample_count": len(all_rets),
+                    "median_return_pct": med_ret,
+                    "excess_vs_all_a_pct": excess,
+                    "up_ratio_pct": up_pct,
+                    "core_median_return_pct": core_med,
+                    "core_positive_ratio": core_pos,
+                    "ex_core_median_return_pct": ex_med,
+                    "ex_core_up_ratio_pct": ex_up,
+                }
+            records.append({
+                "event_date": d,
+                "status": status,
+                "name": name,
+                "blocks": block_labels[:6],
+                "member_count": len(member_codes),
+                "core_stock_count": len(core_stocks),
+                "horizons": h_stats,
+            })
+
+        return {
+            "window_start": window_dates[0],
+            "window_end": end_date,
+            "events": records,
+            "note": "按事件日当日成分快照固定追踪，收益以事件日收盘起算，不含费用；未走完窗口标待观察。",
+        }
+    finally:
+        mconn.close()
+
+
+def compute_concept_overlap(
+    date_iso: str,
+    market_data_db: Path | None = None,
+    market_context_dir: Path | None = None,
+    top_n: int = 10,
+) -> dict[str, Any]:
+    """
+    Analyze overlap among top-N strong concepts on date_iso (from market_context
+    sector_rankings['gn'] and daily_mainline concept blocks):
+      - pairwise member overlap & Jaccard ratio
+      - top-3 representative stock duplication across concepts
+      - merged unique strong stock count vs summed count
+      - ex-shared-core concept median 1d return
+    """
+    if not market_data_db or not market_data_db.exists() or not market_context_dir or not market_context_dir.exists():
+        return {}
+    yy = date_iso[2:4] + date_iso[5:7] + date_iso[8:10]
+    ctx_path = market_context_dir / f"market_context_{yy}.json"
+    if not ctx_path.exists():
+        return {}
+    try:
+        mc = json.loads(ctx_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {}
+
+    gn_rankings = ((mc.get("sector_rankings") or {}).get("gn")) or []
+    leaders_raw = mc.get("sector_leaders") or {}
+    leaders_nested = leaders_raw.get("gn") if isinstance(leaders_raw.get("gn"), dict) else {}
+    dm_gn = [
+        str(b.get("block_name"))
+        for b in ((mc.get("daily_mainline") or {}).get("strong_blocks") or [])
+        if isinstance(b, dict) and b.get("block_type") == "gn" and b.get("block_name")
+    ]
+    selected_names: list[str] = []
+    for name in dm_gn:
+        if name not in selected_names:
+            selected_names.append(name)
+    for row in gn_rankings:
+        if isinstance(row, dict) and row.get("block_name"):
+            nm = str(row["block_name"])
+            if nm not in selected_names:
+                selected_names.append(nm)
+        if len(selected_names) >= top_n:
+            break
+    selected_names = selected_names[:top_n]
+    if len(selected_names) < 2:
+        return {}
+
+    try:
+        mconn = sqlite3.connect(str(market_data_db))
+    except sqlite3.Error:
+        return {}
+    try:
+        members_by_gn: dict[str, set[str]] = {}
+        top3_by_gn: dict[str, set[str]] = {}
+        for nm in selected_names:
+            members_by_gn[nm] = _load_block_member_codes(mconn, date_iso, "gn", nm)
+            reps = leaders_raw.get(f"gn:{nm}") or leaders_nested.get(nm) or []
+            top3_by_gn[nm] = {
+                str(r.get("code")) for r in reps[:3]
+                if isinstance(r, dict) and r.get("code")
+            }
+
+        # Find stocks appearing in >= 2 selected concepts
+        code_freq: Counter = Counter()
+        for codes in members_by_gn.values():
+            for c in codes:
+                code_freq[c] += 1
+        shared_codes = {c for c, cnt in code_freq.items() if cnt >= 2}
+
+        # Pairwise overlaps
+        pairs: list[dict[str, Any]] = []
+        for i in range(len(selected_names)):
+            for j in range(i + 1, len(selected_names)):
+                a, b = selected_names[i], selected_names[j]
+                sa, sb = members_by_gn[a], members_by_gn[b]
+                if not sa or not sb:
+                    continue
+                inter = sa & sb
+                union = sa | sb
+                if not inter:
+                    continue
+                jaccard = round(len(inter) / len(union) * 100.0, 1)
+                min_ov = round(len(inter) / min(len(sa), len(sb)) * 100.0, 1)
+                shared_top3 = len(top3_by_gn[a] & top3_by_gn[b])
+                pairs.append({
+                    "concept_a": a,
+                    "concept_b": b,
+                    "overlap_members": len(inter),
+                    "jaccard_pct": jaccard,
+                    "min_overlap_pct": min_ov,
+                    "shared_top3": shared_top3,
+                })
+        pairs.sort(key=lambda r: (r["min_overlap_pct"], r["jaccard_pct"], r["overlap_members"]), reverse=True)
+
+        # Representative stock duplication & strong stock (>= 3% on date_iso) deduplication
+        total_top3_slots = sum(len(s) for s in top3_by_gn.values())
+        unique_top3 = set().union(*top3_by_gn.values()) if top3_by_gn else set()
+        top3_dup_rate = (
+            round((1.0 - len(unique_top3) / total_top3_slots) * 100.0, 1)
+            if total_top3_slots > 0
+            else 0.0
+        )
+
+        # 1d returns for union members to count independent strong stocks (ret >= +3%)
+        all_union = set().union(*members_by_gn.values()) if members_by_gn else set()
+        trade_dates = get_trading_dates_up_to(date_iso, market_data_db=market_data_db, limit=5)
+        prev_d = trade_dates[-2] if len(trade_dates) >= 2 and trade_dates[-1] == date_iso else None
+        ret_1d_map: dict[str, float] = {}
+        if prev_d and all_union:
+            placeholders = ",".join("?" for _ in all_union)
+            for code, c0, c1 in mconn.execute(
+                f"""
+                SELECT a.code, a.close, b.close
+                FROM daily_bars a
+                JOIN daily_bars b ON a.code = b.code
+                WHERE a.trade_date = ? AND b.trade_date = ?
+                  AND a.code IN ({placeholders})
+                  AND a.close > 0 AND b.close > 0
+                """,
+                (prev_d, date_iso, *all_union),
+            ).fetchall():
+                ret_1d_map[str(code)] = (float(c1) / float(c0) - 1.0) * 100.0
+
+        summed_strong = 0
+        unique_strong: set[str] = set()
+        concept_ex_shared: list[dict[str, Any]] = []
+        for nm in selected_names:
+            mem = members_by_gn[nm]
+            strong_in_gn = {c for c in mem if ret_1d_map.get(c, -999.0) >= 3.0}
+            summed_strong += len(strong_in_gn)
+            unique_strong |= strong_in_gn
+            all_r = [ret_1d_map[c] for c in mem if c in ret_1d_map]
+            ex_r = [ret_1d_map[c] for c in (mem - shared_codes) if c in ret_1d_map]
+            concept_ex_shared.append({
+                "concept": nm,
+                "member_count": len(mem),
+                "shared_member_count": len(mem & shared_codes),
+                "median_ret_1d_pct": round(float(median(all_r)), 2) if all_r else None,
+                "ex_shared_median_ret_1d_pct": round(float(median(ex_r)), 2) if ex_r else None,
+            })
+
+        return {
+            "as_of": date_iso,
+            "concept_count": len(selected_names),
+            "concepts": selected_names,
+            "union_member_count": len(all_union),
+            "summed_member_count": sum(len(s) for s in members_by_gn.values()),
+            "shared_member_count": len(shared_codes),
+            "top3_total_slots": total_top3_slots,
+            "top3_unique_count": len(unique_top3),
+            "top3_duplication_rate_pct": top3_dup_rate,
+            "strong_stock_summed_count": summed_strong,
+            "strong_stock_unique_count": len(unique_strong),
+            "top_pairs": pairs[:10],
+            "concept_ex_shared": concept_ex_shared,
+        }
+    finally:
+        mconn.close()

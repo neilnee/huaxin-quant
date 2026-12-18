@@ -121,3 +121,19 @@ dashboard/data/<YYYYMM>/signals_context_<YYMMDD>.js
 - **前置权限检查**：每次同步前先检查 `gws` 可用性、本地 OAuth 凭证状态及轻量 Drive API 探活。若检测到未安装、未登录、授权过期（如 OAuth 测试模式 7 天失效）或权限不足，直接返回退出码 `2` 并给出续权提示，不执行盲传。
 - **目录与幂等规则**：按 `<GDRIVE_ROOT_FOLDER>/ai_daily/<YYYYMM>/`（默认根目录 `Huaxin_Quant`，可在 `.env` 通过 `GDRIVE_ROOT_FOLDER` 覆盖）与本地 `reports/ai_daily/<YYYYMM>/` 保持完全一致，直接同步本地 `YYYY-MM-DD_market.md` 与 `YYYY-MM-DD_stocks.md` 两份文件。按文件名与 MD5 查重，内容一致跳过、变更原地更新（保留原 `fileId`）、不存在则上传；启用 `--catch-up` 时自动补齐同月缺失文件。
 - **非阻断降级**：在 `daily.py` 中，任何 `gdrive_sync` 异常均标记为 `degraded`，不得导致主流程失败或影响本地报告产物。
+
+## 七、周度按需固定样本汇总包（`scripts/weekly_review.py`）
+
+- **定位**：承接《司南·观潮》等周度复盘所需的跨周固定样本统计，与每日双 Markdown 分离，避免周一至周四在云端沉淀重叠半成品。
+- **执行方式**：
+  ```bash
+  .venv/bin/python scripts/weekly_review.py --date 2026-12-18
+  ```
+- **输出路径**：`reports/ai_daily/<YYYYMM>/<YYYY-WXX>_weekly.md`（按 ISO 自然周编号命名；同周内重跑原子覆盖同一文件，不自动纳入 `daily.py` 每日云盘同步，按需生成与同步）。
+- **数据边界**：纯只读读取本地权威库（`market_data.sqlite`、`market_regime.sqlite`、`strategy_data.sqlite`）及已发布 `market/data/market_context_<YYMMDD>.json` 与 Dashboard 上下文，零外部请求、不改写任何策略或历史旧周档。
+- **固定内容**：
+  1. **周内逐日核对表**：确认/候选市场状态、广度分、5日/20日成交额比、VCP 展示池拆分、信号分布、当日新突破与板块通过率。
+  2. **跨周突破事件结算（D2 完整版）**：本周与前两周固定样本事件的 T+1/T+3/T+5/T+10 汇总及逐事件明细，未走完窗口标“待观察”，按策略版本隔离并标注是否跨除权。
+  3. **双窗口 VCP 生命周期迁移矩阵（D3 完整版）**：严格区分“上周五→本周五”与“周一→周五”，列出代码留存/新入/移出、Bloom 新进事件与回流、完整阶段迁移矩阵、晋级率、失效率与平均停留天数。
+  4. **行业结构密度、周度转化与排名归因（D4/D5 完整版）**：申万一级密度、蓄力转突破、突破后存续、剔除前三大核心股后的上涨覆盖，以及 20 日排名变化与滚入/滚出 5 日对照。
+  5. **事件主线留存与强势概念重合分析（D6）**：固定事件日名单的 T+1/T+3/T+5 相对表现与核心股留存；强势概念成分重合率、前三大代表股重复率、去重独立强势股数及剔除共同核心股后的表现。

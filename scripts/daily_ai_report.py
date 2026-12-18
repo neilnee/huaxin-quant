@@ -17,6 +17,13 @@ from typing import Any
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from scripts.ai_daily_markdown import render_ai_daily_markdown_pair
 from scripts.io_utils import atomic_write_text
+from scripts.report_analytics import (
+    compute_breakout_ecosystem,
+    compute_industry_structure_density,
+    compute_sector_roll_attribution,
+    compute_vcp_lifecycle_migration,
+    get_trading_dates_up_to,
+)
 from scripts.shared import PROJECT_ROOT
 
 
@@ -25,6 +32,7 @@ DASHBOARD_DATA_DIR = ROOT / "dashboard" / "data"
 OUTPUT_ROOT = ROOT / "reports" / "ai_daily"
 MARKET_DATA_DB = ROOT / "cache" / "market_data" / "market_data.sqlite"
 MARKET_REGIME_DB = ROOT / "cache" / "market_regime" / "market_regime.sqlite"
+STRATEGY_DB = ROOT / "cache" / "strategy" / "strategy_data.sqlite"
 SCHEMA_VERSION = "huaxin_ai_daily_v1.1"
 
 MODULES = {
@@ -604,6 +612,7 @@ def build_report(
     date_iso: str,
     market_data_db: Path | None = None,
     market_regime_db: Path | None = None,
+    strategy_db: Path | None = None,
 ) -> dict:
     market = contexts["market"]
     capital = contexts["capital"]
@@ -625,8 +634,11 @@ def build_report(
         (capital_inflow or []) + (capital_outflow or [])
         if has_dual_capital else capital_sectors
     )
-    sw_map = load_stock_sw_industries(date_iso, db_path=market_data_db)
-    recent_state_hits = load_recent_market_state_hits(date_iso, limit=3, db_path=market_regime_db)
+    eff_market_db = market_data_db if market_data_db is not None else MARKET_DATA_DB
+    eff_regime_db = market_regime_db if market_regime_db is not None else MARKET_REGIME_DB
+    eff_strategy_db = strategy_db if strategy_db is not None else STRATEGY_DB
+    sw_map = load_stock_sw_industries(date_iso, db_path=eff_market_db)
+    recent_state_hits = load_recent_market_state_hits(date_iso, limit=3, db_path=eff_regime_db)
     source_vcp_items = vcp.get("candidates") or []
     vcp_items = build_vcp_items(source_vcp_items, sw_map=sw_map)
     vcp_by_code = {row.get("code"): row for row in vcp_items}
@@ -634,6 +646,52 @@ def build_report(
     normalized_signal_items = build_signal_items(signal_items, vcp_by_code, date_iso, sw_map=sw_map)
     vcp_summary = build_vcp_summary(vcp.get("summary") or {}, vcp_items)
     llm_validation = market_llm_validation(market)
+
+    # Deterministic daily lightweight pulse analytics (D2-D5, read-only local SQLite)
+    sector_roll = compute_sector_roll_attribution(date_iso, market_regime_db=eff_regime_db)
+    breakout_raw = compute_breakout_ecosystem(
+        date_iso,
+        strategy_db=eff_strategy_db,
+        market_data_db=eff_market_db,
+        market_regime_db=eff_regime_db,
+        lookback_days=10,
+        horizons=(1, 3, 5),
+    )
+    breakout_summary = (
+        {k: v for k, v in breakout_raw.items() if k != "events"}
+        if breakout_raw
+        else {}
+    )
+    recent_dates = get_trading_dates_up_to(
+        date_iso, market_data_db=eff_market_db, market_regime_db=eff_regime_db, limit=5
+    )
+    prev_trade_date = (
+        recent_dates[-2]
+        if len(recent_dates) >= 2 and recent_dates[-1] == date_iso
+        else None
+    )
+    vcp_daily_migration = (
+        compute_vcp_lifecycle_migration(
+            prev_trade_date,
+            date_iso,
+            strategy_db=eff_strategy_db,
+            market_data_db=eff_market_db,
+            market_regime_db=eff_regime_db,
+        )
+        if prev_trade_date
+        else {}
+    )
+    all_a_valid = ((market.get("breadth") or {}).get("all_a") or {}).get("valid_count")
+    quant_scan_total = (vcp_summary.get("quant_stats") or {}).get("pull_ok") or vcp_summary.get("result_total") or vcp_summary.get("input_total")
+    industry_density = compute_industry_structure_density(
+        date_iso,
+        vcp_items,
+        normalized_signal_items,
+        market_regime_db=eff_regime_db,
+        market_data_db=eff_market_db,
+        all_a_valid_count=int(all_a_valid) if all_a_valid is not None else None,
+        quant_scan_total=int(quant_scan_total) if quant_scan_total is not None else None,
+    )
 
     content_index = {
         "sector_ranking_items": ranking_count,
@@ -687,6 +745,12 @@ def build_report(
             "items": normalized_signal_items,
         },
         "data_quality": build_data_quality(contexts, llm_validation),
+        "daily_analytics": {
+            "sector_roll": sector_roll,
+            "breakout_ecosystem": breakout_summary,
+            "vcp_daily_migration": vcp_daily_migration,
+            "industry_density": industry_density,
+        },
         "field_provenance": {
             "market_trend.state": "deterministic_rule",
             "market_trend.state.analysis": (

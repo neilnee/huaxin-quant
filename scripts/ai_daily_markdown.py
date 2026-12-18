@@ -332,18 +332,36 @@ def render_market_markdown(report: dict) -> str:
     # 4. Sector strength rankings
     lines.extend(["", "## 四、板块强度排名（20日相对强度）"])
     categories = (report.get("sector_strength_rankings") or {}).get("categories") or {}
+    sector_roll = ((report.get("daily_analytics") or {}).get("sector_roll")) or {}
+    roll_by_kind = sector_roll.get("by_kind") or {}
+    roll_out_date = sector_roll.get("roll_out_date")
+    if roll_out_date:
+        lines.append(
+            f"- 滚动归因口径（D5）：`近5日/滚出5日(RS5)` 对照当日5日相对全A收益与20个交易日前（{roll_out_date}）滚出窗口的5日相对全A收益；中位数不可直接相加，仅作近似归因。"
+        )
     for cat_key in ("industry_sw_l1", "industry_sw_l2", "gn", "fg"):
         items = categories.get(cat_key) or []
         if not items:
             continue
         cat_label = CATEGORY_LABELS.get(cat_key, cat_key)
-        lines.extend([
-            "",
-            f"### {cat_label}（Top {len(items)}）",
-            "",
-            "| 排名 | 板块 | 1日 | 5日 | 20日 | RS20 | 阶段/健康/层 | 代表股 |",
-            "|---:|---|---:|---:|---:|---:|---|---|",
-        ])
+        kind_roll = roll_by_kind.get(cat_key) or {}
+        has_roll = cat_key in ("industry_sw_l1", "industry_sw_l2") and bool(kind_roll) and bool(roll_out_date)
+        if has_roll:
+            lines.extend([
+                "",
+                f"### {cat_label}（Top {len(items)}）",
+                "",
+                "| 排名 | 板块 | 1日 | 5日 | 20日 | RS20 | 近5日/滚出5日(RS5) | 阶段/健康/层 | 代表股 |",
+                "|---:|---|---:|---:|---:|---:|---|---|---|",
+            ])
+        else:
+            lines.extend([
+                "",
+                f"### {cat_label}（Top {len(items)}）",
+                "",
+                "| 排名 | 板块 | 1日 | 5日 | 20日 | RS20 | 阶段/健康/层 | 代表股 |",
+                "|---:|---|---:|---:|---:|---:|---|---|",
+            ])
         for it in items:
             if not isinstance(it, dict):
                 continue
@@ -354,12 +372,22 @@ def render_market_markdown(report: dict) -> str:
                 for x in (it.get("sector_phase"), it.get("sector_health"), it.get("sector_policy_tier"))
                 if x
             ) or "-"
-            lines.append(
-                f"| {it.get('rank_20', it.get('rank', '-'))} | {_clean_cell(it.get('block_name'))} | "
-                f"{_fmt_signed(it.get('return_1'))} | {_fmt_signed(it.get('return_5'))} | "
-                f"{_fmt_signed(it.get('return_20'))} | {_fmt_signed(it.get('relative_strength_20'), 2, '')} | "
-                f"{_clean_cell(phase)} | {rep_s} |"
-            )
+            if has_roll:
+                rinfo = kind_roll.get(str(it.get("block_name") or "")) or {}
+                roll_cell = f"{_fmt_signed(rinfo.get('rs_5'), 2, '')} / {_fmt_signed(rinfo.get('roll_out_rs_5'), 2, '')}"
+                lines.append(
+                    f"| {it.get('rank_20', it.get('rank', '-'))} | {_clean_cell(it.get('block_name'))} | "
+                    f"{_fmt_signed(it.get('return_1'))} | {_fmt_signed(it.get('return_5'))} | "
+                    f"{_fmt_signed(it.get('return_20'))} | {_fmt_signed(it.get('relative_strength_20'), 2, '')} | "
+                    f"{roll_cell} | {_clean_cell(phase)} | {rep_s} |"
+                )
+            else:
+                lines.append(
+                    f"| {it.get('rank_20', it.get('rank', '-'))} | {_clean_cell(it.get('block_name'))} | "
+                    f"{_fmt_signed(it.get('return_1'))} | {_fmt_signed(it.get('return_5'))} | "
+                    f"{_fmt_signed(it.get('return_20'))} | {_fmt_signed(it.get('relative_strength_20'), 2, '')} | "
+                    f"{_clean_cell(phase)} | {rep_s} |"
+                )
 
     # 5. Sector capital observer
     sc = report.get("sector_capital") or {}
@@ -665,6 +693,43 @@ def render_stocks_markdown(report: dict) -> str:
                 f"{_fmt_num(it.get('structure_score'), 1)} | {elig_flag} | {elig_reason} | {fin_s} | {cap_s} |"
             )
 
+    # 1b. D2 lightweight breakout ecosystem summary
+    analytics = report.get("daily_analytics") or {}
+    brk_eco = analytics.get("breakout_ecosystem") or {}
+    if brk_eco and brk_eco.get("window_start"):
+        tc = brk_eco.get("today_counts") or {}
+        vers = "、".join(brk_eco.get("strategy_versions") or []) or "-"
+        lines.extend([
+            "",
+            f"### 近期突破生态（D2，{brk_eco.get('window_start')} 至 {brk_eco.get('window_end')}）",
+            f"- 口径：以 `signal_type=BREAKOUT` 且 `breakout_date==信号日` 为事件（含重新突破，收盘起算未扣费；版本 `{vers}`；近10交易日共 {brk_eco.get('event_count', 0)} 起，观察期跨除权 {brk_eco.get('ex_date_crossed_count', 0)} 起；样本偏小时不可据此外推胜率变化）。",
+            f"- 当日突破动态（{date_iso}）：当日新增突破 {tc.get('new_breakouts', 0)} / 原有突破延续 {tc.get('continuing_breakouts', 0)} / 昨日突破转回踩 {tc.get('breakout_to_retest', 0)} / 收盘跌回枢轴 {tc.get('fell_below_pivot', 0)}",
+            "",
+            "| 窗口 | 已走完/待观察 | 正收益比 | 守住枢轴比 | 收益中位数 | 相对全A中位 | 最大回撤中位 | 最差样本 |",
+            "|---|---|---|---|---:|---:|---:|---|",
+        ])
+        horizons_map = brk_eco.get("horizons") or {}
+        for h_key in ("T+1", "T+3", "T+5"):
+            hs = horizons_map.get(h_key)
+            if not isinstance(hs, dict):
+                continue
+            mat = int(hs.get("matured_count") or 0)
+            pend = int(hs.get("pending_count") or 0)
+            pos_s = _fmt_ratio_with_pct(int(hs.get("positive_count") or 0), mat) if mat else "-"
+            p_den = int(hs.get("pivot_known_count") or 0)
+            hold_s = _fmt_ratio_with_pct(int(hs.get("hold_pivot_count") or 0), p_den) if p_den else "-"
+            worst = hs.get("worst_sample")
+            if isinstance(worst, dict):
+                w_hold = "守位" if worst.get("held_pivot") else ("破位" if worst.get("held_pivot") is False else "-")
+                worst_s = f"{worst.get('code')} {worst.get('name')}({str(worst.get('event_date') or '')[5:]}, {_fmt_signed(worst.get('return_pct'))}, {w_hold})"
+            else:
+                worst_s = "-"
+            lines.append(
+                f"| {h_key} | {mat} / 待观察 {pend} | {pos_s} | {hold_s} | "
+                f"{_fmt_signed(hs.get('median_return_pct'))} | {_fmt_signed(hs.get('median_excess_pct'))} | "
+                f"{_fmt_signed(hs.get('median_max_drawdown_pct'))} | {_clean_cell(worst_s)} |"
+            )
+
     # 2. Full VCP stock pool status conclusions
     vcp = report.get("vcp_structures") or {}
     vcp_summary = vcp.get("summary") or {}
@@ -689,6 +754,45 @@ def render_stocks_markdown(report: dict) -> str:
         f"冷却 {vcp_summary.get('cooldown', '-')} / "
         f"退出 {vcp_summary.get('exits', '-')} / 数据异常 {vcp_summary.get('data_issues', '-')}",
     ])
+
+    # 2b. D3 daily 1d VCP lifecycle migration summary
+    vcp_mig = analytics.get("vcp_daily_migration") or {}
+    if vcp_mig and vcp_mig.get("start_date"):
+        kf = vcp_mig.get("key_flows") or {}
+        ef_delta = int(vcp_mig.get("end_early_forming") or 0) - int(vcp_mig.get("start_early_forming") or 0)
+        lines.extend([
+            "",
+            f"### 较昨日 VCP 生命周期迁移（D3，{vcp_mig.get('start_date')} → {vcp_mig.get('end_date')}）",
+            f"- 展示池代码变化：{vcp_mig.get('start_total')} → {vcp_mig.get('end_total')}（净变动 {int(vcp_mig.get('net_change') or 0):+d}：保留 {vcp_mig.get('retained_count')} / 今日新入 {vcp_mig.get('only_end_count')} / 昨日移出 {vcp_mig.get('only_start_count')}；其中非新进回流 {vcp_mig.get('reentry_count')} 只）",
+            f"- 底层蓄水 vs 晋级：EARLY+FORMING {vcp_mig.get('start_early_forming')} → {vcp_mig.get('end_early_forming')}（{ef_delta:+d}）；关键流转：EARLY→FORMING {kf.get('early_to_forming', 0)} / FORMING→MATURE·TIGHT {kf.get('forming_to_mature_tight', 0)} / →突破后 {kf.get('to_post_breakout', 0)} / →退出·冷却 {kf.get('to_exit_or_cooldown', 0)}",
+        ])
+
+    # 2c. D4 Shenwan L1 industry structure density (compact table)
+    ind_den = analytics.get("industry_density") or {}
+    ind_rows = ind_den.get("industries") or []
+    if ind_rows:
+        mkt_tot = ind_den.get("total_vcp", len(vcp_items))
+        mkt_all = ind_den.get("all_a_valid_count")
+        mkt_pct = _fmt_num(ind_den.get("market_vcp_density_pct"), 1, "%")
+        scan_tot = ind_den.get("quant_scan_total")
+        lines.extend([
+            "",
+            f"### 申万一级行业结构密度（D4，截至 {date_iso}，Top {min(len(ind_rows), 15)}）",
+            f"- 全市场基准：{mkt_tot}/{mkt_all if mkt_all is not None else '-'} ({mkt_pct}) | Quant 实际扫描母体：{scan_tot if scan_tot is not None else '-'} 只（注：密度受上游筛选池与行业结构影响）",
+            "",
+            "| 申万一级 | VCP数/有效成员 | 结构密度 | 成熟/收紧 | 信号数 | 板块通过 |",
+            "|---|---|---:|---:|---:|---:|",
+        ])
+        for r in ind_rows[:15]:
+            mem = r.get("member_count")
+            den_s = _fmt_num(r.get("vcp_density_pct"), 1, "%")
+            sig_c = int(r.get("signal_count") or 0)
+            elig_c = int(r.get("signal_eligible_count") or 0)
+            elig_s = f"{elig_c}/{sig_c}" if sig_c > 0 else "-"
+            lines.append(
+                f"| {_clean_cell(r.get('sw_l1_name'))} | {r.get('vcp_count', 0)}/{mem if mem is not None else '-'} | "
+                f"{den_s} | {r.get('mature_tight_count', 0)} | {sig_c} | {elig_s} |"
+            )
 
     focus_set = set(FOCUS_BLOOM_STATUSES)
     focus_items = [

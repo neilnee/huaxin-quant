@@ -1,9 +1,11 @@
 # 每日 AI 研读数据包（独立发布指令）
 
-- **版本**：`huaxin_ai_daily_v1.1`
-- **目标**：把同日 Dashboard 已发布结论确定性汇总为单一 JSON，供外部 AI 直接研读。
-- **配套脚本**：`scripts/daily_ai_report.py`
-- **输出**：`reports/ai_daily/<YYYYMM>/huaxin_quant_ai_report_<YYMMDD>.json`
+- **版本**：`huaxin_ai_daily_v1.1`（内部结构化校验口径）
+- **目标**：把同日 Dashboard 已发布结论确定性汇总并完成校验，输出两份轻量 Markdown，供外部 AI（如网页版 Gemini / NotebookLM）直接索引与多日连贯研读。
+- **配套脚本**：`scripts/daily_ai_report.py`、`scripts/ai_daily_markdown.py`
+- **输出**：
+  - `reports/ai_daily/<YYYYMM>/<YYYY-MM-DD>_market.md`（市场行情、主线、板块强度与板块资金）
+  - `reports/ai_daily/<YYYYMM>/<YYYY-MM-DD>_stocks.md`（全部交易信号结论与全量 VCP 股票池状态结论）
 
 ## 一、执行方式
 
@@ -15,7 +17,7 @@ python3 scripts/daily_ai_report.py --date 2026-08-17
 脚本必须支持指定日期、重复安全执行和原子覆盖。它只读取本地已发布数据，不联网、不调用 LLM、不运行或改写任何上游模块。
 
 每日默认工作流在市场、资金、VCP、信号四类 Dashboard 数据包全部发布后调用本脚本，并在随后
-执行的全流程完整性核验中检查报告日期和 schema 版本。独立命令继续保留，用于指定日期重建。
+执行的全流程完整性核验中检查同日两份 Markdown 报告存在且日期一致。独立命令继续保留，用于指定日期重建。不再向本地落盘旧版单文件大 JSON。
 
 ## 二、输入
 
@@ -61,8 +63,7 @@ dashboard/data/<YYYYMM>/signals_context_<YYMMDD>.js
 
 ## 四、数据规范
 
-- 文件编码为 UTF-8，顶层 `schema_version=huaxin_ai_daily_v1.1`。本版本冻结后，新增兼容字段只升级
-  次版本；删除字段或改变既有字段语义必须升级主版本。
+- 内部汇总与校验沿用 `schema_version=huaxin_ai_daily_v1.1` 结构化口径，校验通过后由 `scripts/ai_daily_markdown.py` 确定性渲染为 UTF-8 双 Markdown 落盘（不再写出本地 JSON 副本）。本版本冻结后，新增兼容字段只升级次版本；删除字段或改变既有字段语义必须升级主版本。
 - 股票代码保留为字符串；日期使用 `YYYY-MM-DD`；缺失展示值统一转为 `null`。
 - 原始数字继续保持数字类型；禁止生成 `NaN` 或 `Infinity`。
 - VCP 内嵌板块快照按明确字段表恢复数字和布尔类型；禁止对股票代码、日期、枚举等字符串做
@@ -89,7 +90,7 @@ dashboard/data/<YYYYMM>/signals_context_<YYMMDD>.js
 
 ## 五、验收
 
-- 输出 JSON 可严格解析，且不包含本地绝对路径。
+- 内部结构化校验全部通过后，原子写出 `YYYY-MM-DD_market.md` 与 `YYYY-MM-DD_stocks.md`，且不包含本地绝对路径。
 - 市场排名仅含当前四类排名表，不含 `sector_history` 或 `sector_rank_matrix`。
 - 资金候选、VCP 标的、信号数量与同日 Dashboard 数据包一致。
 - 每条信号不得在顶层出现无场景归属的 `support_price`、`invalid_price`，当前方案必须能由
@@ -103,3 +104,11 @@ dashboard/data/<YYYYMM>/signals_context_<YYMMDD>.js
 - `dictionaries.units_by_path` 必须覆盖报告中的全部绝对成交量字段，不得再声明“默认按股”。
 - 代表股只来自当前排名板块或资金候选板块。
 - 同日重复执行可以安全覆盖同一路径。
+
+## 六、可选云端协作同步（Google Drive）
+
+- **默认关闭**：同步属于外部协作能力，仅当本地运行实例 `.env` 显式设置 `ENABLE_GDRIVE_SYNC=true` 时，由 `scripts/daily.py` 在全流程核验后调用 `scripts/sync_gdrive.py`；也可随时独立执行。
+- **凭证隔离**：脚本复用本机 `gws` CLI 与用户个人 OAuth 凭证（存于仓库外 `~/.config/gws/`）。源码、配置模板与文档不得包含任何个人 OAuth 密钥、邮箱、GCP 项目编号或个人云盘目录 ID。
+- **前置权限检查**：每次同步前先检查 `gws` 可用性、本地 OAuth 凭证状态及轻量 Drive API 探活。若检测到未安装、未登录、授权过期（如 OAuth 测试模式 7 天失效）或权限不足，直接返回退出码 `2` 并给出续权提示，不执行盲传。
+- **目录与幂等规则**：按 `<GDRIVE_ROOT_FOLDER>/ai_daily/<YYYYMM>/`（默认根目录 `Huaxin_Quant`，可在 `.env` 通过 `GDRIVE_ROOT_FOLDER` 覆盖）与本地 `reports/ai_daily/<YYYYMM>/` 保持完全一致，直接同步本地 `YYYY-MM-DD_market.md` 与 `YYYY-MM-DD_stocks.md` 两份文件。按文件名与 MD5 查重，内容一致跳过、变更原地更新（保留原 `fileId`）、不存在则上传；启用 `--catch-up` 时自动补齐同月缺失文件。
+- **非阻断降级**：在 `daily.py` 中，任何 `gdrive_sync` 异常均标记为 `degraded`，不得导致主流程失败或影响本地报告产物。

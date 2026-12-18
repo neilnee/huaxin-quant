@@ -2,7 +2,7 @@
 """
 Daily pipeline: 数据更新 → Pool → Quant → Bloom → Signal Plan → 信号财务提示
 → 完整资金观测 → 页面发布（含信号股资金补查）→ AI研读数据包
-→ 完整性核验 → 打开面板 → 东方财富自选同步。
+→ 完整性核验 → 打开面板 → 东方财富自选同步 → Google Drive 同步（可选）。
 
 Launches each stage via subprocess, writes step-level progress to a shared
 JSON file consumed by monitor.py. This script is non-interactive and designed
@@ -36,7 +36,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from scripts.shared import PROJECT_ROOT, default_pipeline_date
 from scripts.progress_utils import ProgressTracker
 from scripts.io_utils import FileLock, LockBusyError
-from scripts.daily_ai_report import SCHEMA_VERSION as AI_REPORT_SCHEMA_VERSION
 from scripts.data.strategy_data_store import (
     connect as connect_strategy_db,
     document_dates,
@@ -318,6 +317,7 @@ def verify_pipeline_outputs(date_yy, *, strategy_conn=None):
     """Confirm every downstream module published the requested date."""
     root = Path(PROJECT_ROOT)
     month_dir = root / "dashboard" / "data" / f"20{date_yy[:4]}"
+    expected_date = datetime.strptime(date_yy, "%y%m%d").strftime("%Y-%m-%d")
     required = [
         root / "pool" / f"pool_{date_yy}.csv",
         root / "bloom" / "state" / f"bloom_input_{date_yy}.json",
@@ -330,10 +330,10 @@ def verify_pipeline_outputs(date_yy, *, strategy_conn=None):
         month_dir / f"vcp_context_{date_yy}.js",
         month_dir / f"signals_context_{date_yy}.js",
         month_dir / f"backtest_context_{date_yy}.js",
-        root / "reports" / "ai_daily" / f"20{date_yy[:4]}" / f"huaxin_quant_ai_report_{date_yy}.json",
+        root / "reports" / "ai_daily" / f"20{date_yy[:4]}" / f"{expected_date}_market.md",
+        root / "reports" / "ai_daily" / f"20{date_yy[:4]}" / f"{expected_date}_stocks.md",
     ]
     missing = [str(path.relative_to(root)) for path in required if not path.exists()]
-    expected_date = datetime.strptime(date_yy, "%y%m%d").strftime("%Y-%m-%d")
     connection = nullcontext(strategy_conn) if strategy_conn is not None else connect_strategy_db()
     with connection as strategy_conn:
         if expected_date not in document_dates(strategy_conn, "quant"):
@@ -402,16 +402,16 @@ def verify_pipeline_outputs(date_yy, *, strategy_conn=None):
         except (OSError, ValueError, json.JSONDecodeError):
             missing.append(f"dashboard signals:{date_yy}（格式无效）")
 
-    ai_report_path = root / "reports" / "ai_daily" / f"20{date_yy[:4]}" / f"huaxin_quant_ai_report_{date_yy}.json"
-    if ai_report_path.exists():
-        try:
-            ai_report = json.loads(ai_report_path.read_text(encoding="utf-8"))
-            if ai_report.get("schema_version") != AI_REPORT_SCHEMA_VERSION:
-                missing.append(f"AI日报 schema:{ai_report.get('schema_version')}")
-            if ai_report.get("report_date") != expected_date:
-                missing.append(f"AI日报日期:{ai_report.get('report_date')}")
-        except (OSError, json.JSONDecodeError):
-            missing.append(f"reports/ai_daily/{ai_report_path.parent.name}/{ai_report_path.name}（格式无效）")
+    for suffix in ("market", "stocks"):
+        ai_md_path = root / "reports" / "ai_daily" / f"20{date_yy[:4]}" / f"{expected_date}_{suffix}.md"
+        if ai_md_path.exists():
+            try:
+                content = ai_md_path.read_text(encoding="utf-8")
+                first_line = content.splitlines()[0] if content.strip() else ""
+                if f"({expected_date})" not in first_line:
+                    missing.append(f"AI日报 {ai_md_path.name} 标题日期不匹配:{first_line[:40]}")
+            except OSError:
+                missing.append(f"reports/ai_daily/{ai_md_path.parent.name}/{ai_md_path.name}（不可读）")
     if missing:
         print("[daily] 页面/产物完整性核验失败：" + "；".join(missing))
         return False
@@ -430,6 +430,14 @@ def run_zixuan(date_yy):
     return run_command_with_retries(
         [sys.executable, "scripts/sync_zixuan.py", "--date", date_yy, "--yes"],
         label="东方财富自选同步",
+    )
+
+
+def run_gdrive_sync(date_yy):
+    """Best-effort Google Drive sync for compact AI daily reports."""
+    return run_stage(
+        [sys.executable, "scripts/sync_gdrive.py", "--date", date_yy, "--catch-up"],
+        timeout=180,
     )
 
 
@@ -484,7 +492,7 @@ def main():
 
     progress_path = _progress_path(date_yy)
     tracker = ProgressTracker(progress_path)
-    tracker.init(["data_update", "pool", "quant", "bloom", "signal_plan", "signal_fundamentals", "capital_observer", "dashboard", "ai_daily_report", "verify", "open_dashboard", "zixuan"])
+    tracker.init(["data_update", "pool", "quant", "bloom", "signal_plan", "signal_fundamentals", "capital_observer", "dashboard", "ai_daily_report", "verify", "open_dashboard", "zixuan", "gdrive_sync"])
     tracker.set_date(date_yy)
 
     print(f"[daily] 流水线启动 {date_yy}")
@@ -670,6 +678,24 @@ def main():
         else:
             tracker.step_done("zixuan")
             print(f"[daily] ✓ zixuan done")
+
+    # ── Step 13: Optional Google Drive sync (non-blocking) ──
+    if not _env_flag("ENABLE_GDRIVE_SYNC"):
+        tracker.step_skipped("gdrive_sync", "ENABLE_GDRIVE_SYNC disabled")
+        print("[daily] - gdrive_sync disabled (set ENABLE_GDRIVE_SYNC=true in .env to enable)")
+    else:
+        tracker.step_start("gdrive_sync")
+        print("[daily] → Google Drive 同步 AI 日报")
+        result = run_gdrive_sync(date_yy)
+        if result.returncode == 2:
+            tracker.step_degraded("gdrive_sync", "Google Drive 授权失效或未配置")
+            print("[daily] ⚠ Google Drive 授权失效或未配置（非阻断降级），请运行 gws auth login --scopes https://www.googleapis.com/auth/drive 后补传")
+        elif result.returncode != 0:
+            tracker.step_degraded("gdrive_sync", f"exit {result.returncode}")
+            print(f"[daily] ⚠ Google Drive 同步失败（exit {result.returncode}，非阻断降级），本地产物不受影响")
+        else:
+            tracker.step_done("gdrive_sync")
+            print("[daily] ✓ gdrive_sync done")
 
     print_quant_adjustment_warnings(quant_warnings)
     if errors:

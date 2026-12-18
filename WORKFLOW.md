@@ -33,7 +33,7 @@ python3 scripts/daily.py --skip-pool &            # 复用已有池子，跳过�
 python3 scripts/daily.py --force-refresh &        # 将强制刷新参数传给 Pool
 ```
 
-使用上述 `&` 后启动即返回；总控在后台串行执行以下 12 个进度阶段：
+使用上述 `&` 后启动即返回；总控在后台串行执行以下 13 个进度阶段：
 
 | 阶段 | 实际动作 |
 |---|---|
@@ -45,10 +45,11 @@ python3 scripts/daily.py --force-refresh &        # 将强制刷新参数传给 
 | signal_fundamentals | 信号财务补查，失败为非阻断降级 |
 | capital_observer | 当日完整资金观测，显式启用 `--fetch`。宽基 ETF 随档案发布，次日确认的份额回写原交易日 |
 | dashboard | 市场发布 → 回测 → VCP 页面 → 信号股资金补查及信号页面 |
-| ai_daily_report | 汇总四类页面包，生成确定性研读 JSON |
+| ai_daily_report | 汇总四类页面包并完成确定性校验，输出双 Markdown 研读日报（`YYYY-MM-DD_market.md` 与 `YYYY-MM-DD_stocks.md`） |
 | verify | 同日产物、索引、市场 LLM、资金补取及候选收口核验 |
 | open_dashboard | 打开本地面板，失败为非阻断降级 |
 | zixuan | 启用时同步系统受管自选，保留用户手工自选 |
+| gdrive_sync | 启用时先校验本机 `gws` 权限，将本地 `reports/ai_daily/<YYYYMM>/` 中当日及当月缺失的双 Markdown 日报增量同步至 Google Drive，失败为非阻断降级 |
 
 当前 Quant、Bloom 和 Signal Plan 的 LLM 文字解读已暂停，输出使用确定性文本；Quant 的 `--with-llm` 也会跳过，Bloom/Plan 由各自配置的 `reporting.llm_enabled=false` 控制。此暂停不涉及下述市场 LLM 门禁，也不涉及用户主动触发的模型三研究。
 
@@ -73,7 +74,7 @@ monitor 每 2 秒刷新一次，机器进度写入 `.tmp/daily_progress_<YYMMDD>
 - **运行中**：显示阶段状态 + 进度条（模型二含逐只股票进度）
 - **完成后**：保留最终阶段结果，包含市场、资金、VCP、信号、回测及 AI 日报产物的日期一致性核验，monitor 退出
 
-进度终态分为：`done`（通过总控门禁）、`degraded`（核心产物完成但有阶段明确标记降级）和 `failed`（阻断失败）。自选同步关闭时记为 `skipped`；当前 `--skip-pool` 分支仍将 Pool 步骤记为 `done`，应结合命令确认是否真正执行。
+进度终态分为：`done`（通过总控门禁）、`degraded`（核心产物完成但有阶段明确标记降级）和 `failed`（阻断失败）。自选同步或 Google Drive 同步关闭时记为 `skipped`；当前 `--skip-pool` 分支仍将 Pool 步骤记为 `done`，应结合命令确认是否真正执行。
 
 资金观测的 `partial` 会记录明细并允许继续，当前总控不会仅因此标记 `degraded`。Quant 的个股处理失败或复权未完全核验也不直接触发总控降级；读取策略库中当日 Quant 的 stats、结果及数据状态，也可按需导出 JSON。总控核验包含当日入库记录、必需文件、索引和特定元数据；逐股覆盖以 Quant 状态为准。
 
@@ -108,6 +109,7 @@ python3 scripts/market_regime.py run --date 2026-07-09
 python3 scripts/dashboard_vcp.py --date 260709
 python3 scripts/dashboard_signals.py --date 260709
 python3 scripts/sync_zixuan.py --date 260709 --yes
+python3 scripts/sync_gdrive.py --date 260709 --catch-up
 ```
 
 各模块也可独立运行，详见 `instructions/` 目录下各指令卡。
@@ -257,7 +259,7 @@ python3 scripts/run_valuation.py --code 300442 --no-publish
 | Plan | `signal_plan/signal_plan_<YYMMDD>.json` | 买点计划结构化数据 |
 | Plan | `signal_plan/signal_plan_<YYMMDD>.md` | 买点计划日报 |
 | 回测 | `backtest/backtest_<YYMMDD>.json` | VCP 首次入选及 Plan 兑现研究，不等于全部模型二信号 |
-| AI 日报 | `reports/ai_daily/<YYYYMM>/huaxin_quant_ai_report_<YYMMDD>.json` | 四类页面包的确定性汇总 |
+| AI 日报 | `reports/ai_daily/<YYYYMM>/<YYYY-MM-DD>_{market,stocks}.md` | 四类页面包经确定性校验后生成的市场行情与个股状态双 Markdown 简报 |
 | 模型三 | `cache/valuation_runs/<code>_<timestamp>/` | 单股估值可审计运行包 |
 | 模型三 | `reports/valuation/<code>_<name>.md` | 单股估值研究报告 |
 | 面板 | `dashboard/data/<YYYYMM>/*.js` | 市场环境、VCP 结构、信号发现及按需估值数据包 |
@@ -280,6 +282,7 @@ python3 scripts/init_runtime.py
 - Bloom / Signal Plan 在重新启用 LLM 后调用失败（退出码 3）→ 保留规则产物，阶段标记 `degraded` 并继续；当前配置暂停调用，`skipped/disabled` 不构成降级
 - 模型三的 mx-data、证据检索、LLM、研究卡或参数门禁失败 → 本次估值显式失败并保留运行包，使用 `--status` 查看原因、`--resume` 断点续跑；不得用规则兜底补写研究事实
 - 浏览器无法自动启动 → 不影响已生成的页面数据，可手动打开 `dashboard/index.html`
+- Google Drive 同步为非默认开关（需在本地 `.env` 显式开启 `ENABLE_GDRIVE_SYNC=true`，凭证由用户自行保存在仓库外 `~/.config/gws/`）。执行前先校验 `gws` CLI 与 Drive 授权；未安装、授权失效（含 OAuth 测试模式 7 天过期）或网络异常时标记 `degraded` 且不阻断主流程，续权（`gws auth login --scopes https://www.googleapis.com/auth/drive`）后执行 `python3 scripts/sync_gdrive.py --date <YYMMDD> --catch-up` 即可补传
 - 数据异常 → Bloom 标记 `DATA_ISSUE`，不删除候选
 
 ## 长期归档管理
@@ -300,6 +303,6 @@ python3 scripts/init_runtime.py
 
 使用 `.venv/bin/python scripts/harness.py --help` 查看工程核验入口。源码变更运行 `repository`，核对已发布的每日产物运行 `daily --date YYYY-MM-DD`。盘后人工研究按独立流程运行逐图与跟踪交接检查。 [核验范围与接入规则](instructions/engineering-harness.md)
 
-总状态为 degraded 时先查看具体阶段与原因：启用后的解释降级、财务旁路缺失、打开面板失败均不等于核心信号失败。总状态为 done 时仍须阅读资金 partial、Quant 失败与复权状态；市场 LLM 是当前正式日流程硬门禁，此处不把拟议的健康分层改进写成已生效行为。
+总状态为 degraded 时先查看具体阶段与原因：启用后的解释降级、财务旁路缺失、打开面板失败、Google Drive 同步失败均不等于核心信号失败。总状态为 done 时仍须阅读资金 partial、Quant 失败与复权状态；市场 LLM 是当前正式日流程硬门禁，此处不把拟议的健康分层改进写成已生效行为。
 
 点时快照、真实账本和运行包的统一备份/恢复演练尚待建立；数据库可读、文件可重建和已有运行锁均不能替代备份。详见改进路线图 R11。

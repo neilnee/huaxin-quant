@@ -37,7 +37,8 @@ class DailyCapitalWorkflowTests(unittest.TestCase):
             month / "vcp_context_260810.js",
             month / "signals_context_260810.js",
             month / "backtest_context_260810.js",
-            root / "reports" / "ai_daily" / "202608" / "huaxin_quant_ai_report_260810.json",
+            root / "reports" / "ai_daily" / "202608" / "2026-08-10_market.md",
+            root / "reports" / "ai_daily" / "202608" / "2026-08-10_stocks.md",
         ]
         for path in required:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -66,12 +67,13 @@ class DailyCapitalWorkflowTests(unittest.TestCase):
         (root / "market" / "data" / "market_context_260810.json").write_text(
             json.dumps(market_context), encoding="utf-8"
         )
-        ai_report = {
-            "schema_version": "huaxin_ai_daily_v1.1",
-            "report_date": "2026-08-10",
-        }
-        (root / "reports" / "ai_daily" / "202608" / "huaxin_quant_ai_report_260810.json").write_text(
-            json.dumps(ai_report), encoding="utf-8"
+        (root / "reports" / "ai_daily" / "202608" / "2026-08-10_market.md").write_text(
+            "# Huaxin Quant 市场行情与板块资金 (2026-08-10)\n",
+            encoding="utf-8",
+        )
+        (root / "reports" / "ai_daily" / "202608" / "2026-08-10_stocks.md").write_text(
+            "# Huaxin Quant 交易信号与股票池状态 (2026-08-10)\n",
+            encoding="utf-8",
         )
         signals = {
             "meta": {"capital_fetch_enabled": signal_fetch_enabled},
@@ -157,16 +159,13 @@ class DailyCapitalWorkflowTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self._build_complete_outputs(root)
-            report_path = root / "reports" / "ai_daily" / "202608" / "huaxin_quant_ai_report_260810.json"
+            report_path = root / "reports" / "ai_daily" / "202608" / "2026-08-10_market.md"
             report_path.unlink()
             with patch.object(daily, "PROJECT_ROOT", str(root)):
                 self.assertFalse(daily.verify_pipeline_outputs(self.DATE))
 
             self._build_complete_outputs(root)
-            report_path.write_text(
-                json.dumps({"schema_version": "huaxin_ai_daily_v1", "report_date": "2026-08-10"}),
-                encoding="utf-8",
-            )
+            report_path.write_text("# Huaxin Quant 市场行情与板块资金 (2026-08-09)\n", encoding="utf-8")
             with patch.object(daily, "PROJECT_ROOT", str(root)):
                 self.assertFalse(daily.verify_pipeline_outputs(self.DATE))
 
@@ -336,6 +335,31 @@ class DailyCapitalWorkflowTests(unittest.TestCase):
         })
         self.assertIn("❌ 已中止", markdown)
         self.assertIn("流水线已中止：dashboard: exit 4", markdown)
+
+    def test_gdrive_sync_command_uses_date_and_catch_up(self):
+        with patch.object(daily, "run_stage_process") as run:
+            run.return_value = daily.subprocess.CompletedProcess([], 0)
+            run.return_value.returncode = 0
+            daily.run_gdrive_sync(self.DATE)
+        self.assertEqual(
+            run.call_args.args[0],
+            [sys.executable, "scripts/sync_gdrive.py", "--date", self.DATE, "--catch-up"],
+        )
+
+    def test_gdrive_sync_is_opt_in_non_blocking_after_verify(self):
+        source = inspect.getsource(daily.main)
+        self.assertLess(source.index("verify_pipeline_outputs(date_yy)"), source.index("run_gdrive_sync(date_yy)"))
+        self.assertIn('ENABLE_GDRIVE_SYNC', source)
+        self.assertIn('tracker.step_degraded("gdrive_sync"', source)
+        markdown = monitor._build_progress_markdown({
+            "date": self.DATE,
+            "status": "degraded",
+            "started_at": "2026-08-10T15:00:00",
+            "total_elapsed_s": 12,
+            "steps": {"gdrive_sync": {"status": "degraded", "reason": "Google Drive 授权失效或未配置"}},
+        })
+        self.assertIn("Google Drive 同步", markdown)
+        self.assertIn("Google Drive 授权失效或未配置", markdown)
 
 
 if __name__ == "__main__":

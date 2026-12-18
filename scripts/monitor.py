@@ -125,6 +125,7 @@ def _step_label(step):
         "verify": "产物完整性核验",
         "open_dashboard": "打开数据分析面板",
         "zixuan": "东方财富自选同步",
+        "gdrive_sync": "Google Drive 同步",
     }
     return labels.get(step, step)
 
@@ -149,7 +150,7 @@ def _build_progress_markdown(progress):
         "|------|------|------|",
     ]
 
-    for key in ("data_update", "pool", "quant", "bloom", "signal_plan", "signal_fundamentals", "capital_observer", "dashboard", "ai_daily_report", "verify", "open_dashboard", "zixuan"):
+    for key in ("data_update", "pool", "quant", "bloom", "signal_plan", "signal_fundamentals", "capital_observer", "dashboard", "ai_daily_report", "verify", "open_dashboard", "zixuan", "gdrive_sync"):
         step = steps.get(key, {})
         status = step.get("status", "waiting")
         icon = _status_icon(status)

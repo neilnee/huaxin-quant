@@ -251,13 +251,19 @@ class DailyAiReportTests(unittest.TestCase):
                     f"window.{variable}[\"260817\"] = {json.dumps(payloads[module], ensure_ascii=False)};\n",
                     encoding="utf-8",
                 )
-            output = daily_ai_report.publish("2026-08-17", data_dir, root / "reports")
-            report = json.loads(output.read_text(encoding="utf-8"))
+            market_path, stocks_path = daily_ai_report.publish("2026-08-17", data_dir, root / "reports")
+            market_text = market_path.read_text(encoding="utf-8")
+            stocks_text = stocks_path.read_text(encoding="utf-8")
+            json_files = list((root / "reports" / "202608").glob("*.json"))
 
-        self.assertEqual(report["schema_version"], "huaxin_ai_daily_v1.1")
-        self.assertEqual(report["report_date"], "2026-08-17")
-        self.assertEqual(output.parent.name, "202608")
-        self.assertEqual(output.name, "huaxin_quant_ai_report_260817.json")
+        self.assertEqual(market_path.parent.name, "202608")
+        self.assertEqual(market_path.name, "2026-08-17_market.md")
+        self.assertEqual(stocks_path.name, "2026-08-17_stocks.md")
+        self.assertIn("(2026-08-17)", market_text.splitlines()[0])
+        self.assertIn("(2026-08-17)", stocks_text.splitlines()[0])
+        self.assertIn("弱势震荡", market_text)
+        self.assertIn("000001", stocks_text)
+        self.assertEqual(json_files, [])
 
     def test_volume_units_are_path_scoped_and_use_lots(self):
         report = daily_ai_report.build_report(

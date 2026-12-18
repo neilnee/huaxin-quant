@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from scripts.ai_daily_markdown import render_ai_daily_markdown_pair
 from scripts.io_utils import atomic_write_text
 from scripts.shared import PROJECT_ROOT
 
@@ -822,28 +823,38 @@ def validate_report(report: dict) -> None:
         raise ValueError("local absolute path leaked into report")
 
 
-def publish(date_value: str, data_dir: Path = DASHBOARD_DATA_DIR, output_root: Path = OUTPUT_ROOT) -> Path:
+def publish(date_value: str, data_dir: Path = DASHBOARD_DATA_DIR, output_root: Path = OUTPUT_ROOT) -> tuple[Path, Path]:
     date_yy, date_iso = normalize_date(date_value)
     contexts, source_files = load_contexts(date_yy, date_iso, data_dir)
     report = build_report(contexts, source_files, date_yy, date_iso)
     validate_report(report)
-    output = output_root / f"20{date_yy[:4]}" / f"huaxin_quant_ai_report_{date_yy}.json"
-    serialized = json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
-    atomic_write_text(output, serialized)
-    return output
+    (market_name, market_md), (stocks_name, stocks_md) = render_ai_daily_markdown_pair(report)
+    month_dir = output_root / f"20{date_yy[:4]}"
+    market_path = month_dir / market_name
+    stocks_path = month_dir / stocks_name
+    atomic_write_text(market_path, market_md)
+    atomic_write_text(stocks_path, stocks_md)
+    return market_path, stocks_path
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="生成指定日期的 Huaxin Quant AI 研读 JSON")
+    parser = argparse.ArgumentParser(description="生成指定日期的 Huaxin Quant AI 研读双 Markdown 报告")
     parser.add_argument("--date", required=True, help="报告日期，支持 YYMMDD 或 YYYY-MM-DD")
     args = parser.parse_args()
     try:
-        output = publish(args.date)
+        market_path, stocks_path = publish(args.date)
     except (OSError, ValueError, ReportInputError) as exc:
         print(f"AI 日报生成失败: {exc}", file=sys.stderr)
         return 1
-    payload = json.loads(output.read_text(encoding="utf-8"))
-    print(json.dumps({"date": payload["report_date"], "output": str(output), "content_index": payload["content_index"]}, ensure_ascii=False))
+    _date_yy, date_iso = normalize_date(args.date)
+    print(json.dumps({
+        "date": date_iso,
+        "outputs": [str(market_path), str(stocks_path)],
+        "sizes_bytes": {
+            market_path.name: market_path.stat().st_size,
+            stocks_path.name: stocks_path.stat().st_size,
+        },
+    }, ensure_ascii=False))
     return 0
 
 

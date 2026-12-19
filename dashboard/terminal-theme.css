@@ -1335,7 +1335,7 @@ button, input, select {
 }
 
 .liquidity-help-wrap .liquidity-help-pop {
-  width: min(370px, calc(100vw - 48px));
+  width: min(386px, calc(100vw - 48px));
   z-index: 60;
 }
 
@@ -1351,6 +1351,17 @@ button, input, select {
   right: 0;
   top: -9px;
   height: 10px;
+}
+
+.metric-help-pop .mh-focus {
+  display: block;
+  margin: 8px 0 4px;
+  padding-top: 7px;
+  border-top: 1px solid var(--line);
+  color: #b4d9ff;
+  font-size: 12px;
+  font-style: normal;
+  line-height: 1.6;
 }
 
 .liq-pop-head {
@@ -1862,7 +1873,7 @@ button, input, select {
   display: grid;
   grid-template-columns: minmax(260px, 0.72fr) minmax(0, 1.28fr);
   gap: 0;
-  margin-top: 18px;
+  margin-top: 12px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background:
@@ -1883,7 +1894,7 @@ button, input, select {
 }
 
 .mainline-story > div {
-  padding: 15px 18px 16px 20px;
+  padding: 11px 16px;
   border: 0;
   border-radius: 0;
   background: transparent;
@@ -1915,188 +1926,147 @@ button, input, select {
   line-height: 1.72;
 }
 
-/* Resonance Matrix: Frameless Sector Rank Strip (Left) + Clean 2x3 Leader Cards (Right) */
+/* Independent rankings share the same card rhythm. */
 .mainline-evidence-grid {
   display: grid;
-  grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
-  gap: 24px;
-  margin-top: 20px;
+  grid-template-columns: minmax(0, .92fr) minmax(0, 1.08fr);
+  gap: 20px;
+  margin-top: 14px;
 }
 
-.ml-col-head {
+.ml-col-head,
+.ml-stock-top,
+.ml-stock-foot,
+.ml-stock-id {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 6px;
+}
+
+.ml-col-head {
+  margin-bottom: 7px;
 }
 
 .ml-col-head .detail-heading {
   margin: 0;
+  color: var(--text-secondary);
+  font-size: 12px;
 }
 
-.ml-col-head span {
+.ml-col-head span,
+.ml-rank,
+.ml-stock-id small,
+.ml-block-stats,
+.ml-stock-metrics {
   color: var(--muted);
   font-size: 11px;
 }
 
-/* Frameless Ranked Sector Strip */
-.ml-block-list {
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--line-subtle);
-}
-
-.ml-block-row {
-  position: relative;
-  padding: 10px 4px 11px;
-  border-bottom: 1px solid var(--line-subtle);
-  transition: background-color 120ms ease;
-}
-
-.ml-block-row:hover {
-  background: rgba(255, 255, 255, 0.025);
-}
-
-.ml-block-main {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
-}
-
-.ml-rank {
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 650;
-  width: 18px;
-  flex-shrink: 0;
-}
-
-.ml-block-main b {
-  color: var(--text);
-  font-size: 13.5px;
-  font-weight: 620;
-  white-space: nowrap;
-}
-
-.ml-block-stats {
-  color: var(--muted);
-  font-size: 11.5px;
-  margin-left: auto;
-  white-space: nowrap;
-}
-
-.ml-rs {
-  min-width: 58px;
-  text-align: right;
-  font-size: 13.5px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.ml-breadth-bar {
-  margin-top: 7px;
-  height: 2px;
-  border-radius: 1px;
-  background: rgba(255, 255, 255, 0.05);
-  overflow: hidden;
-}
-
-.ml-breadth-bar i {
-  display: block;
-  height: 100%;
-  background: linear-gradient(90deg, rgba(59, 130, 246, 0.55) 0%, #8b5cf6 62%, #f24957 100%);
-}
-
-/* 2x3 Clean Leader Ticker Cards (Zero Pill Bloat) */
+.ml-block-list,
 .ml-stock-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: 6px;
 }
 
+.ml-block-list > p,
+.ml-stock-grid > p,
+.ml-block-list > :last-child:nth-child(odd),
+.ml-stock-grid > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.ml-block-row,
 .ml-stock-card {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 7px;
-  padding: 11px 13px;
+  position: relative;
+  min-width: 0;
+  padding: 8px 11px;
   border: 1px solid var(--line);
-  border-radius: var(--radius-card);
+  border-radius: 7px;
   background: var(--inset);
+  line-height: 1.35;
   transition: border-color 130ms ease, background-color 130ms ease;
 }
 
+.ml-block-row:hover,
 .ml-stock-card:hover {
   border-color: var(--line-strong);
   background: var(--surface);
 }
 
-.ml-stock-card.is-limit {
-  border-left: 2px solid var(--up);
-  background: linear-gradient(155deg, rgba(242, 73, 87, 0.055), var(--inset) 58%);
+.ml-block-main {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 4px 7px;
 }
 
-.ml-stock-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+.ml-rank {
+  font-weight: 620;
+  color: var(--accent);
+}
+
+.ml-block-main b,
+.ml-stock-id b {
+  font-size: 13.5px;
+  font-weight: 640;
+  overflow-wrap: anywhere;
+}
+
+.ml-block-stats {
+  grid-row: 2;
+  grid-column: 1 / -1;
+}
+
+.ml-rs,
+.ml-stock-ret {
+  font-size: 14px;
+  font-weight: 680;
+  white-space: nowrap;
+}
+
+.ml-breadth-bar {
+  position: absolute;
+  inset: auto 10px 0;
+  height: 2px;
+  background: var(--line-subtle);
+}
+
+.ml-breadth-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #4978ce, #81bfff);
+}
+
+.ml-stock-card.is-limit {
+  box-shadow: inset 2px 0 var(--up);
 }
 
 .ml-stock-id {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 6px;
+  justify-content: flex-start;
   min-width: 0;
-}
-
-.ml-stock-id b {
-  color: var(--text);
-  font-size: 14px;
-  font-weight: 660;
-  white-space: nowrap;
-}
-
-.ml-stock-id small {
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.ml-stock-ret {
-  font-size: 15.5px;
-  font-weight: 720;
-  letter-spacing: -0.02em;
-  white-space: nowrap;
 }
 
 .ml-stock-foot {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
+  margin-top: 4px;
+  color: var(--text-secondary);
   font-size: 11px;
-  line-height: 1.4;
 }
 
 .ml-stock-concepts {
-  color: var(--text-secondary);
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .ml-stock-metrics {
-  color: var(--muted);
   white-space: nowrap;
-  flex-shrink: 0;
 }
 
 /* Minimal Frameless Catalyst Feed */
 .mainline-news {
-  margin-top: 18px;
-  padding-top: 12px;
+  margin-top: 12px;
+  padding-top: 9px;
   border-top: 1px solid var(--line-subtle);
 }
 
@@ -2116,7 +2086,7 @@ button, input, select {
   display: flex;
   align-items: baseline;
   gap: 10px;
-  padding: 6px 2px;
+  padding: 4px 2px;
   border-bottom: 1px solid var(--line-subtle);
   font-size: 12.5px;
   line-height: 1.5;
@@ -2178,7 +2148,7 @@ button, input, select {
   }
 
   .mainline-evidence-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -2197,24 +2167,9 @@ button, input, select {
     border-right: 0;
   }
 
-  .ml-block-main {
-    display: grid;
-    grid-template-columns: 18px auto minmax(0, 1fr) auto;
-    gap: 6px;
-  }
-
-  .ml-block-main b,
-  .ml-block-stats {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
-
-  .ml-block-stats {
-    text-align: right;
-  }
-
+  .ml-block-list,
   .ml-stock-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .mainline-news li {
@@ -5611,16 +5566,17 @@ body:has(.report-shell) {
   }
 
   .vcp-sec-row,
+  .sec-cap-top,
   .state-telemetry,
   .state-summary .tags {
     position: relative;
   }
 
-  :is(.vcp-sec-row, .state-telemetry, .state-summary .tags) .metric-help-wrap {
+  :is(.vcp-sec-row, .sec-cap-top, .state-telemetry, .state-summary .tags) .metric-help-wrap {
     position: static;
   }
 
-  :is(.vcp-sec-row, .state-telemetry, .state-summary .tags) .metric-help-wrap .metric-help-pop {
+  :is(.vcp-sec-row, .sec-cap-top, .state-telemetry, .state-summary .tags) .metric-help-wrap .metric-help-pop {
     left: 0;
     right: auto;
     width: 100%;

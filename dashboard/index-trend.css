@@ -4,7 +4,7 @@
 
 .index-panel-head {
   align-items: flex-end;
-  margin-bottom: 18px;
+  margin-bottom: 12px;
 }
 
 .section-heading h2.idx-hero-title {
@@ -65,7 +65,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  padding: 0 14px 10px;
+  padding: 0 11px 4px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--chart-bg);
@@ -111,9 +111,9 @@
 .idx-head {
   position: relative;
   z-index: 1;
-  margin: 0 -14px 12px;
-  padding: 14px 15px 12px;
-  background: linear-gradient(180deg, #181c26 0%, #12151d 100%);
+  margin: 0 -11px 8px;
+  padding: 8px 12px;
+  background: linear-gradient(120deg, var(--surface), var(--inset));
   border-bottom: 1px solid rgba(255, 255, 255, 0.12);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 16px rgba(0, 0, 0, 0.42);
 }
@@ -198,7 +198,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-top: 7px;
+  margin-top: 2px;
   font-size: 11.5px;
 }
 
@@ -222,7 +222,7 @@
 }
 
 .idx-ma-flags i {
-  color: rgba(255, 255, 255, 0.22);
+  color: #76859c;
   font-size: 10.5px;
   font-style: normal;
   font-weight: 620;
@@ -233,43 +233,28 @@
   color: var(--accent);
 }
 
-/* Layer 2: Calm Recessed 2x2 Diagnostic Well (Visually Distinct from Header) */
+/* Four measures, in the same order on every index card. */
 .idx-diag-matrix {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.014);
-  overflow: hidden;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
 }
 
 .idx-diag-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 8px 10px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
   min-width: 0;
-}
-
-.idx-diag-cell:nth-child(2n) {
-  border-left: 1px solid rgba(255, 255, 255, 0.05);
-}
-
-.idx-diag-cell:nth-last-child(-n+2) {
-  border-bottom: 0;
 }
 
 .idx-diag-row {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  line-height: 1.25;
 }
 
 .idx-diag-row small {
-  color: #9ba5b7;
-  font-size: 11.5px;
+  color: var(--text);
+  font-size: 12px;
   font-weight: 560;
   white-space: nowrap;
 }
@@ -277,9 +262,9 @@
 .idx-diag-cell strong {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   color: var(--text-secondary) !important;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 560;
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -313,7 +298,7 @@
 .idx-diag-bar {
   position: relative;
   height: 2px;
-  margin-top: 1px;
+  margin-top: 5px;
   border-radius: 2px;
   background: rgba(255, 255, 255, 0.055);
   overflow: hidden;
@@ -372,8 +357,7 @@
 /* Layer 3: Auxiliary 20-Day Trend Sparkline with Key Structural Nodes */
 .idx-spark-strip {
   position: relative;
-  margin-top: 8px;
-  padding-top: 2px;
+  margin-top: 4px;
   cursor: crosshair;
 }
 
@@ -576,6 +560,23 @@
   }
 }
 
+@media (max-width: 810px) {
+  .idx-head-top,
+  .idx-id,
+  .idx-quote {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+
+  .idx-quote {
+    margin-left: auto;
+  }
+
+  .idx-diag-matrix {
+    gap: 6px;
+  }
+}
+
 @media (max-width: 700px) {
   .idx-card-grid {
     grid-template-columns: 1fr;
@@ -588,5 +589,19 @@
   .idx-head-meta {
     justify-content: flex-start;
     gap: 8px 12px;
+  }
+}
+
+@media (max-width: 380px), (min-width: 701px) and (max-width: 755px) {
+  .idx-diag-matrix {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 12px;
+  }
+
+  .idx-diag-row {
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
   }
 }

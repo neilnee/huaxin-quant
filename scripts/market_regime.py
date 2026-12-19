@@ -653,7 +653,7 @@ def market_liquidity_state_meaning(report: dict) -> str:
         "RECOVERY_WATCH": "用于观察修复能否获得成交确认",
         "SELECTIVE": "用于区分局部活跃与全市场扩散",
         "CONSOLIDATING": "用于识别弱势震荡内部是否出现修复线索",
-        "DEFENSIVE": "用于识别风险释放或弱势衰减的量能特征",
+        "DEFENSIVE": "观察回落时能否守住前期推进成果，反弹时参与范围能否扩大",
     }[state]
     return (
         f"在“{state_label(state, report)}”状态下，{quality}；{state_context}。"
@@ -994,13 +994,13 @@ def market_state_view(report: dict) -> dict:
     if confirmed == "DEFENSIVE":
         analysis = (f"宽基仍处在偏弱结构：仅 {above20}/6 个宽基站上 MA20、{above60}/6 个站上 MA60；"
                     f"全 A 上涨占比 {breadth['advance_ratio']:.2f}%，中期趋势尚未形成广泛支撑。"
-                    f"波动风险分 {report['state']['volatility_score']:.2f}，参与上应优先控制节奏与仓位。")
+                    f"波动风险分 {report['state']['volatility_score']:.2f}，局部强势的持续性仍需观察。")
     elif confirmed == "CONSOLIDATING":
         local_text = ("板块层虽有局部强势，但市场弱势条件仍优先。"
                       if report["state"].get("local_opportunity") else "板块层尚未确认连续行业主线或跨层级强势。")
         analysis = (f"市场尚未满足趋势扩散或修复条件，{above20}/6 个宽基站上 MA20，"
                     f"全 A 上涨占比 {breadth['advance_ratio']:.2f}%。{local_text}"
-                    f"当前按弱势震荡管理，不开放可执行信号。")
+                    f"当前处于弱势震荡，局部反弹的持续性仍需验证。")
     elif confirmed == "OFFENSIVE":
         analysis = (f"宽基趋势与市场广度同步改善，{above20}/6 个宽基站上 MA20，"
                     f"全 A 上涨占比 {breadth['advance_ratio']:.2f}%。波动风险分 {report['state']['volatility_score']:.2f}，"
@@ -1078,8 +1078,8 @@ def market_state_explainer(report: dict) -> dict:
             ],
         },
         "states": [
-            {"name": "防御期", "rule": "广度分 ≤ 45；或波动风险分 ≥ 75 且轮动分 ≥ 65", "confirm": "2/3 日", "meaning": "趋势与广度偏弱，不开放可执行信号。", "active": state["confirmed_state"] == "DEFENSIVE"},
-            {"name": "弱势震荡", "rule": "命中弱势震荡条件；或未触发其他状态且缺少局部机会证据", "confirm": "2/3 日", "meaning": "趋势未修复且没有可确认的局部强势结构，不开放可执行信号。", "active": state["confirmed_state"] == "CONSOLIDATING", "matched": state["raw_state"] == "CONSOLIDATING"},
+            {"name": "防御期", "rule": "广度分 ≤ 45；或波动风险分 ≥ 75 且轮动分 ≥ 65", "confirm": "2/3 日", "meaning": "广度偏弱或波动与轮动同时偏高。关注局部强势能否在回压后保住。", "active": state["confirmed_state"] == "DEFENSIVE"},
+            {"name": "弱势震荡", "rule": "命中弱势震荡条件；或未触发其他状态且缺少局部机会证据", "confirm": "2/3 日", "meaning": "大盘缺乏一致方向。观察反弹后低点能否抬高，强势能否扩散。", "active": state["confirmed_state"] == "CONSOLIDATING", "matched": state["raw_state"] == "CONSOLIDATING"},
             {"name": "趋势扩散", "rule": "趋势分 ≥ 65、广度分 ≥ 60、波动风险分 ≤ 60、轮动分 ≤ 45", "confirm": "3/3 日", "meaning": "宽基趋势与市场广度同步改善，且板块更替不过快。", "active": state["confirmed_state"] == "OFFENSIVE", "matched": offensive},
             {"name": "修复期", "rule": "至少 3/6 宽基站上 MA20、至多 2/6 站上 MA60、全 A 上涨占比 ≥ 50", "confirm": "3/3 日", "meaning": "短期修复出现，但中期趋势尚待确认。", "active": state["confirmed_state"] == "RECOVERY_WATCH", "matched": recovery},
             {"name": "结构行情", "rule": "至少3/6宽基站上MA60；强板块须20/5日相对强度≥0且MA20覆盖≥60%，并存在连续行业主线或行业—概念跨层级强势", "confirm": "2/3 日", "meaning": "中期市场基础仍在，局部强板块已经得到验证。", "active": state["confirmed_state"] == "SELECTIVE", "matched": state["raw_state"] == "SELECTIVE" and has_local_opportunity and above60 >= thresholds["selective"]["above_ma60_benchmarks_min"]},
@@ -1100,10 +1100,10 @@ def market_state_explainer(report: dict) -> dict:
             "high_concentration": liquidity["high_concentration"],
         },
         "score_rules": [
-            {"name": "趋势分", "rule": "六个宽基分别计算：是否站上 MA20、MA20 五日斜率的历史分位、MA20 是否高于 MA60、20 日收益的历史分位；每个宽基取四项均值，全体取中位数。", "direction": "越高代表趋势越强。"},
-            {"name": "波动风险分", "rule": "六个宽基分别计算 ATR14、10 日实现波动率、10 日振幅的历史分位；每个宽基取三项均值，全体取中位数。", "direction": "越高代表风险越高。"},
+            {"name": "趋势分", "rule": "各宽基平均四项得分，再取六个宽基的中位数。四项为收盘是否站上 MA20、MA20 是否高于 MA60、MA20 五日斜率与 20 日收益各自的历史分位。", "direction": "越高代表趋势越强。"},
+            {"name": "波动风险分", "rule": "各宽基取 ATR14 占收盘价比例、10 日实现波动率和 10 日振幅的历史分位均值，再取六个宽基的中位数。", "direction": "越高代表风险越高。"},
             {"name": "广度分", "rule": "全 A 上涨占比、站上 MA20 比例、站上 MA60 比例，以及 60 日新高减新低比例（映射到 0–100）四项等权平均。", "direction": "越高代表上涨扩散更广。"},
-            {"name": "轮动分", "rule": "按行业、概念、风格、指数成分分别比较当日与前一日 Top10 的重合度；以 1 减去平均重合度后换算为分数。", "direction": "越高代表板块更替越快。"},
+            {"name": "轮动分", "rule": "分类型比较今日与上个交易日的 20 日相对强度前十名，按平均更替比例打分。缺少可比较的历史时取 50 分。", "direction": "越高代表板块更替越快。"},
         ],
     }
 

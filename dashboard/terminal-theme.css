@@ -59,10 +59,10 @@
   --size-subheading: 16px;
   --size-section: 18px;
   --size-value: 24px;
-  --radius-panel: 14px;
-  --radius-card: 9px;
-  --radius-control: 6px;
-  --radius-badge: 4px;
+  --radius-panel: 3px;
+  --radius-card: 0;
+  --radius-control: 2px;
+  --radius-badge: 1px;
   --terminal-font: "Huaxin Geist", "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
 }
 
@@ -222,7 +222,7 @@ button, input, select {
   display: inline-flex;
   align-items: stretch;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background:
     radial-gradient(120px 44px at 50% 0%, rgba(77, 163, 255, 0.08), transparent 78%),
     var(--surface);
@@ -322,7 +322,7 @@ button, input, select {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
+  border-radius: var(--radius-panel);
   box-shadow: 0 24px 56px rgba(0, 0, 0, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
@@ -358,7 +358,7 @@ button, input, select {
   align-items: center;
   justify-content: center;
   border: 1px solid var(--line);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.035);
   color: var(--text-secondary);
   font-size: 15px;
@@ -390,7 +390,7 @@ button, input, select {
   min-height: 31px;
   padding: 0 !important;
   border: 1px solid transparent !important;
-  border-radius: 6px !important;
+  border-radius: var(--radius-control) !important;
   background: transparent !important;
   color: rgba(132, 139, 153, 0.42) !important;
   font-size: 12px;
@@ -450,7 +450,7 @@ button, input, select {
 .calendar-latest-btn {
   padding: 3px 9px !important;
   border: 1px solid rgba(77, 163, 255, 0.28) !important;
-  border-radius: 5px !important;
+  border-radius: var(--radius-control) !important;
   background: rgba(77, 163, 255, 0.09) !important;
   color: #8cc4ff !important;
   font-size: 11px;
@@ -520,7 +520,7 @@ button, input, select {
   height: 28px;
   padding: 0 6px 0 9px;
   border: 1px solid var(--line-subtle);
-  border-radius: 6px;
+  border-radius: var(--radius-control);
   background: rgba(255, 255, 255, 0.025);
   color: var(--muted);
   transition: width 160ms ease, border-color 140ms ease, background-color 140ms ease, color 140ms ease;
@@ -581,7 +581,7 @@ button, input, select {
   justify-content: center;
   flex-shrink: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--muted);
   font-size: 14px;
@@ -680,7 +680,7 @@ button, input, select {
   margin-bottom: 16px;
   padding: 3px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--chart-bg);
 }
 
@@ -886,7 +886,7 @@ button, input, select {
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
-  margin-inline: 10px;
+  margin-inline: var(--radius-panel);
   height: 1px;
   opacity: .62;
   border-radius: var(--radius-panel) var(--radius-panel) 0 0;
@@ -1199,7 +1199,7 @@ button, input, select {
   width: min(620px, calc(100vw - 48px));
   padding: 13px 15px;
   border: 1px solid rgba(77, 163, 255, 0.32);
-  border-radius: 9px;
+  border-radius: var(--radius-panel);
   background: rgba(10, 13, 19, 0.98);
   box-shadow: 0 18px 42px rgba(0, 0, 0, 0.68), inset 0 1px 0 rgba(255, 255, 255, 0.07);
   opacity: 0;
@@ -1245,7 +1245,7 @@ button, input, select {
 
 .sr-pop-badge {
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-badge);
   border: 1px solid rgba(77, 163, 255, 0.34);
   background: var(--tone-info);
   color: #93c8ff;
@@ -1315,7 +1315,7 @@ button, input, select {
 .sr-now {
   font-style: normal;
   padding: 1px 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   background: var(--tone-warning);
   border: 1px solid rgba(240, 180, 90, 0.36);
   color: #f6c978;
@@ -1385,7 +1385,7 @@ button, input, select {
 
 .liq-pop-pill {
   padding: 1px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-badge);
   border: 1px solid rgba(77, 163, 255, 0.28);
   background: var(--tone-info);
   color: #8cc4ff;
@@ -1983,7 +1983,7 @@ button, input, select {
   min-width: 0;
   padding: 8px 11px;
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-card);
   background: var(--inset);
   line-height: 1.35;
   transition: border-color 130ms ease, background-color 130ms ease;
@@ -2268,7 +2268,7 @@ tbody tr {
 }
 
 .matrix-cell {
-  border-radius: 4px;
+  border-radius: var(--radius-card);
   transition: background-color 110ms ease, color 110ms ease;
 }
 
@@ -5194,6 +5194,27 @@ body:has(.report-shell) {
   --blue: var(--accent);
 }
 
+.valuation-thesis > div,
+.valuation-pillar-cards article,
+.progress-stage,
+.progress-stage ol li,
+.report-shell .metric-strip div,
+.report-shell .pe-panel div,
+.report-shell .option-value div,
+.report-shell .meaning-grid p,
+.report-shell .pricing-reason,
+.report-shell .tracking-list li,
+.report-shell .pillar-tracking-list li,
+.report-shell .business-data-gaps,
+.report-shell .profit-analysis-head > div:last-child :is(b, i) {
+  border-radius: var(--radius-card);
+}
+
+.report-shell .track-line,
+.report-shell .pillar-tabs button {
+  border-radius: var(--radius-control);
+}
+
 .report-shell {
   padding-top: 24px;
 }
@@ -5292,7 +5313,7 @@ body:has(.report-shell) {
 
 .year-switch {
   border: 1px solid var(--line);
-  border-radius: 7px;
+  border-radius: var(--radius-control);
   background: var(--chart-bg);
 }
 

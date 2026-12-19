@@ -14,7 +14,7 @@
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
-  height: 2px;
+  height: 1px;
   background: var(--chrome-rail-subtle);
   pointer-events: none;
 }
@@ -160,7 +160,7 @@
   padding: 18px 20px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  background: rgba(9, 10, 13, 0.86);
+  background: var(--inset);
 }
 
 .sec-detail-head {
@@ -802,6 +802,10 @@
 }
 
 @media (max-width: 650px) {
+  .sec-traj-block {
+    overflow-x: auto;
+  }
+
   .sec-kpi-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 10px 0;

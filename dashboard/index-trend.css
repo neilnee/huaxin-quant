@@ -68,7 +68,7 @@
   padding: 0 14px 10px;
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
-  background: #07080b;
+  background: var(--chart-bg);
   overflow: hidden;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
@@ -77,7 +77,7 @@
   content: "";
   position: absolute;
   inset: 0 0 auto 0;
-  height: 2px;
+  height: 1px;
   background: rgba(255, 255, 255, 0.10);
   pointer-events: none;
   z-index: 2;
@@ -407,7 +407,7 @@
 }
 
 .idx-node-dot {
-  fill: #090b10;
+  fill: var(--chart-bg);
   stroke-width: 1.35;
 }
 
@@ -420,7 +420,7 @@
 }
 
 .idx-node-diamond {
-  stroke: #090b10;
+  stroke: var(--chart-bg);
   stroke-width: 1.1;
 }
 
@@ -516,7 +516,7 @@
 }
 
 .idx-xhair-dot {
-  fill: #090a0d;
+  fill: var(--chart-bg);
   stroke: #ffffff;
   stroke-width: 1.8;
 }
